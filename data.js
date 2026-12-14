@@ -59,9 +59,17 @@ export async function loadDemo() {
 
 // ---------- GitHub ----------
 
+/** GitHub tokens are letters, digits and underscores only: drop anything else a paste brings along (spaces, line breaks, invisible characters). */
+export const cleanToken = (t) => String(t || "").replace(/[^A-Za-z0-9_]/g, "");
+
+/** "github_pat_11AB…wXyZ, 93 characters": enough to compare with GitHub's page without showing the whole token. */
+export const tokenShape = (t) => `${t.slice(0, 15)}…${t.slice(-4)}, ${t.length} characters`;
+
 /** A setup code (or link) carries the repository, file and token: base64url(JSON). */
 export function parseSetup(text) {
   const t = String(text || "").trim();
+  const bare = cleanToken(t);
+  if (/^(github_pat_|ghp_)\w+$/.test(bare) && bare.length >= 30) return { token: bare };
   const m = t.match(/connect=([A-Za-z0-9_\-+/=]+)/) || t.match(/^([A-Za-z0-9_\-+/=]{40,})$/);
   if (m) {
     try {
@@ -69,7 +77,6 @@ export function parseSetup(text) {
       if (json.token && json.repo) return { repo: json.repo, path: json.path || "swim-data.json", token: json.token };
     } catch { /* not a setup code */ }
   }
-  if (/^(github_pat_|ghp_)\w+$/.test(t)) return { token: t };
   return null;
 }
 export function makeSetup({ repo, path, token }) {
@@ -88,7 +95,11 @@ async function githubGet(gh, etag) {
   catch (e) { throw new Error(e && e.name === "AbortError" ? "GitHub didn't answer within 20 seconds. Try again." : "Couldn't reach GitHub (no connection, or the browser blocked the request)."); }
   finally { clearTimeout(timer); }
   if (res.status === 304) return { unchanged: true };
-  if (res.status === 401) throw new Error("GitHub didn't accept the token (it may have expired).");
+  if (res.status === 401) {
+    const why = await res.json().then((j) => j.message).catch(() => "");
+    const expect = gh.token.startsWith("github_pat_") ? " A fine-grained token is usually 93 characters." : gh.token.startsWith("ghp_") ? " A classic token is 40 characters." : " It should start github_pat_.";
+    throw new Error(`GitHub didn't accept the token${why ? ` ("${why}")` : ""}. The app sent ${tokenShape(gh.token)}.${expect} If that doesn't match the token GitHub showed you, paste it again; if it does, the token may have expired or been deleted.`);
+  }
   if (res.status === 403 || res.status === 404) throw new Error(`GitHub can't find ${gh.path} in ${gh.repo} with this token.`);
   if (!res.ok) throw new Error(`GitHub said ${res.status}. Showing the last copy.`);
   let raw;
@@ -108,7 +119,7 @@ async function githubFileDate(gh) {
 }
 
 export async function connectGitHub(gh) {
-  const clean = { repo: gh.repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, ""), path: (gh.path || "swim-data.json").trim(), token: gh.token.trim() };
+  const clean = { repo: gh.repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, ""), path: (gh.path || "swim-data.json").trim(), token: cleanToken(gh.token) };
   if (!/^[\w.-]+\/[\w.-]+$/.test(clean.repo)) throw new Error("The repository should look like owner/name.");
   const r = await githubGet(clean, null);
   write(K.source, { kind: "github", ...clean });

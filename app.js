@@ -566,7 +566,7 @@ function dataPanel() {
     <label class="btn secondary" style="margin-top:10px">${icon("file")}Choose file<input type="file" accept=".json,application/json" data-act="file" hidden></label></div>`;
   h += `<div class="card"><b>From a private GitHub repository</b><div class="sub">Updates by itself. Paste the setup code, or a read-only token.</div>
     <form data-form="github" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-      <label class="f">Setup code or token<input type="password" name="token" autocomplete="off" required></label>
+      <label class="f">Setup code or token<input type="text" name="token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
       <label class="f">Repository<input type="text" name="repo" value="${esc((src && src.repo) || defaultRepo())}" placeholder="owner/swim-squad-data" autocapitalize="off" autocorrect="off"></label>
       <label class="f">File<input type="text" name="path" value="${esc((src && src.path) || "swim-data.json")}" autocapitalize="off" autocorrect="off"></label>
       ${S.setupError ? `<div class="err" role="alert">${esc(S.setupError)}</div>` : ""}
@@ -737,7 +737,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const setup = Data.parseSetup(f.get("token"));
-  const gh = { repo: (setup && setup.repo) || f.get("repo"), path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || String(f.get("token")).trim() };
+  const gh = { repo: (setup && setup.repo) || f.get("repo"), path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || Data.cleanToken(f.get("token")) };
   const redraw = () => { if (S.sheets.length) renderSheet(false); else render(); };
   S.busy = true; S.setupError = null; redraw();
   try {
