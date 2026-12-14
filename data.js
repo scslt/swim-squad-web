@@ -78,11 +78,15 @@ export function makeSetup({ repo, path, token }) {
 
 async function githubGet(gh, etag) {
   const url = `https://api.github.com/repos/${gh.repo}/contents/${gh.path.split("/").map(encodeURIComponent).join("/")}`;
-  const headers = { Authorization: "Bearer " + gh.token, Accept: "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28" };
+  // Only headers GitHub accepts from a browser (Authorization, Accept, If-None-Match).
+  const headers = { Authorization: "Bearer " + gh.token, Accept: "application/vnd.github.raw+json" };
   if (etag) headers["If-None-Match"] = etag;
   let res;
-  try { res = await fetch(url, { headers, cache: "no-store" }); }
-  catch { throw new Error("Couldn't reach GitHub. Showing the last copy."); }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try { res = await fetch(url, { headers, cache: "no-store", signal: ctl.signal }); }
+  catch (e) { throw new Error(e && e.name === "AbortError" ? "GitHub didn't answer within 20 seconds. Try again." : "Couldn't reach GitHub (no connection, or the browser blocked the request)."); }
+  finally { clearTimeout(timer); }
   if (res.status === 304) return { unchanged: true };
   if (res.status === 401) throw new Error("GitHub didn't accept the token (it may have expired).");
   if (res.status === 403 || res.status === 404) throw new Error(`GitHub can't find ${gh.path} in ${gh.repo} with this token.`);

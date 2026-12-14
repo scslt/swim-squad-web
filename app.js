@@ -561,7 +561,6 @@ function timesMenuPanel() {
 function dataPanel() {
   const src = Data.source();
   let h = `<h2 class="p-title">Data</h2><div class="p-sub">${esc([srcLabel(src), src && src.kind !== "demo" ? dataLine() : ""].filter(Boolean).join(" · "))}</div>`;
-  if (S.setupError) h += `<div class="err">${esc(S.setupError)}</div>`;
   if (src && src.kind === "github") h += `<button class="btn" data-act="refresh">${icon("refresh")}Check for new data</button>`;
   h += `<div class="card"><b>The data file</b><div class="sub">Pick swim-data.json (e.g. iCloud Drive › Swim). It stays on this phone; pick it again after an update.</div>
     <label class="btn secondary" style="margin-top:10px">${icon("file")}Choose file<input type="file" accept=".json,application/json" data-act="file" hidden></label></div>`;
@@ -570,7 +569,8 @@ function dataPanel() {
       <label class="f">Setup code or token<input type="password" name="token" autocomplete="off" required></label>
       <label class="f">Repository<input type="text" name="repo" value="${esc((src && src.repo) || defaultRepo())}" placeholder="owner/swim-squad-data" autocapitalize="off" autocorrect="off"></label>
       <label class="f">File<input type="text" name="path" value="${esc((src && src.path) || "swim-data.json")}" autocapitalize="off" autocorrect="off"></label>
-      <button class="btn" type="submit">${icon("cloud")}${S.busy ? "Connecting…" : "Connect"}</button></form></div>`;
+      ${S.setupError ? `<div class="err" role="alert">${esc(S.setupError)}</div>` : ""}
+      <button class="btn" type="submit"${S.busy ? " disabled" : ""}>${icon("cloud")}${S.busy ? "Connecting…" : "Connect"}</button></form></div>`;
   if (S.demoAvailable) h += `<button class="btn secondary" data-act="demo">Use the sample data</button>`;
   if (src) h += `<button class="btn secondary" data-act="forget">Forget the data on this phone</button>`;
   h += `<div class="note">The data never goes anywhere except this phone. With GitHub, the phone reads the file directly using its own token.</div>`;
@@ -738,10 +738,16 @@ document.addEventListener("submit", async (e) => {
   const f = new FormData(e.target);
   const setup = Data.parseSetup(f.get("token"));
   const gh = { repo: (setup && setup.repo) || f.get("repo"), path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || String(f.get("token")).trim() };
-  S.busy = true; S.setupError = null;
-  try { setData(await Data.connectGitHub(gh)); closePanel(); banner("Connected · " + dataLine()); }
-  catch (err) { S.setupError = err.message; render(); if (S.sheets.length) renderSheet(false); }
-  finally { S.busy = false; }
+  const redraw = () => { if (S.sheets.length) renderSheet(false); else render(); };
+  S.busy = true; S.setupError = null; redraw();
+  try {
+    const raw = await Data.connectGitHub(gh);
+    S.busy = false; setData(raw); closePanel(); banner("Connected · " + dataLine());
+  } catch (err) {
+    S.busy = false; S.setupError = err.message; redraw();
+    const box = document.querySelector('[data-form="github"] .err');
+    if (box) box.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
 });
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.sheets.length) closePanel(); });
