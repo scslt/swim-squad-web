@@ -1,5 +1,5 @@
 // Keeps the app working offline. Built by web/tools/build.mjs, which fills in the version and the file list.
-const VERSION = "c781aaa2b701";
+const VERSION = "bb4511ba8568";
 const SHELL = ["./","./app.css","./app.js","./data.js","./engine-host.js","./engine.js","./icons/apple-touch-icon.png","./icons/icon-192.png","./icons/icon-512.png","./ics.js","./index.html","./logic.js","./manifest.webmanifest","./robots.txt"];
 const CACHE = "swim-squad-" + VERSION;
 

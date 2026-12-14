@@ -60,7 +60,9 @@ export async function loadDemo() {
 // ---------- GitHub ----------
 
 /** GitHub tokens are letters, digits and underscores only: drop anything else a paste brings along (spaces, line breaks, invisible characters). */
-export const cleanToken = (t) => String(t || "").replace(/[^A-Za-z0-9_]/g, "");
+export const cleanToken = (t) => String(t || "").normalize("NFKC")
+  .replace(/[\p{Pc}\p{Pd}]/gu, "_")            // look-alike underscores (and dashes) from a paste become real underscores
+  .replace(/[^A-Za-z0-9_]/g, "");
 
 /** "github_pat_11AB…wXyZ, 93 characters": enough to compare with GitHub's page without showing the whole token. */
 export const tokenShape = (t) => `${t.slice(0, 15)}…${t.slice(-4)}, ${t.length} characters`;
