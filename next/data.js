@@ -12,6 +12,7 @@ import { fetchData, fetchFileDate, cleanRepo, cleanToken } from "./core/github.j
 export { parseSetup, makeSetup, cleanToken, tokenShape, expiryWarning } from "./core/github.js";
 
 // Shared with version 1 (it reads them too): source, ticks, prefs. Our own: meta (version 1's etag goes with its own data).
+let gen = 0;                 // bumped by anything that replaces the data, so a refresh already on its way can tell
 const K = { meta: "swim.v2.meta", source: "swim.source", ticks: "swim.ticks", prefs: "swim.prefs" };
 
 /** The data on this device: { raw, meta, source } (raw is null if nothing is connected yet). */
@@ -31,18 +32,23 @@ async function save(raw, meta) {
   return ok;
 }
 
-/** Puts back the copy from before the last update (used if the new one can't be shown). Returns its raw data, or null. */
-export async function restorePrevious() {
+/**
+ * Puts back the copy from before the last update (used if the new one can't be shown). Returns its raw data, or null.
+ * `bad` is the etag of the copy that couldn't be shown, so the next check doesn't download it (and complain) again.
+ */
+export async function restorePrevious(bad = null) {
   const p = await Store.getBig("data-prev");
   if (!p || !p.raw) return null;
+  gen++;
   await Store.setBig("data", p.raw);
-  Store.set(K.meta, { ...(p.meta || {}), restored: Date.now() });
+  Store.set(K.meta, { ...(p.meta || {}), restored: Date.now(), badEtag: bad });
   if (p.source) Store.set(K.source, p.source);
   await Store.setBig("data-prev", null);
   return p.raw;
 }
 
 export async function forget() {
+  gen++;
   await Store.setBig("data-prev", null);
   await Store.setBig("data", null);
   Store.set(K.meta, null);
@@ -54,6 +60,7 @@ export async function forget() {
 // ---------- file ----------
 
 export async function importFile(file) {
+  gen++;
   let raw;
   try { raw = JSON.parse(await file.text()); }
   catch { throw new Error("That file couldn't be read. If it's in iCloud Drive, open it once in Files so it downloads, then try again."); }
@@ -66,6 +73,7 @@ export async function importFile(file) {
 // ---------- demo ----------
 
 export async function loadDemo() {
+  gen++;
   const res = await fetch("./sample.json", { cache: "no-store" });
   if (!res.ok) throw new Error("No sample data in this build.");
   const raw = await res.json();
@@ -78,11 +86,13 @@ export async function loadDemo() {
 // ---------- GitHub ----------
 
 export async function connectGitHub(gh) {
+  gen++;
   const clean = { repo: cleanRepo(gh.repo), path: String(gh.path || "swim-data.json").trim() || "swim-data.json", token: cleanToken(gh.token) };
   if (!clean.token) throw new Error("Paste the token (it starts github_pat_).");
   const r = await fetchData(clean, null);
   const { warnings } = checkData(r.raw);
-  Store.set(K.source, { kind: "github", ...clean, expires: r.expires || null });
+  // GitHub's own expiry date when the browser can read it; otherwise the date the parent typed in.
+  Store.set(K.source, { kind: "github", ...clean, expires: r.expires || (Number.isFinite(gh.expires) ? gh.expires : null) });
   await save(r.raw, { checked: Date.now(), etag: r.etag, fileDate: await fetchFileDate(clean), warnings });
   return r.raw;
 }
@@ -94,13 +104,17 @@ export async function connectGitHub(gh) {
 export async function refresh() {
   const src = Store.get(K.source);
   if (!src || src.kind !== "github") return { skipped: true };
-  const m = Store.get(K.meta, {});
+  const m = Store.get(K.meta, {}), g = gen;
   const r = await fetchData(src, m.etag);
+  // Connect, Forget or a file import happened while this was on its way: its answer is about the old source.
+  if (g !== gen) return { skipped: true };
   if (r.expires && r.expires !== src.expires) Store.set(K.source, { ...src, expires: r.expires });
-  if (r.unchanged) { Store.set(K.meta, { ...m, checked: Date.now() }); return { unchanged: true }; }
+  if (r.unchanged || (r.etag && r.etag === m.badEtag)) { Store.set(K.meta, { ...m, checked: Date.now() }); return { unchanged: true }; }
   const { warnings } = checkData(r.raw);
-  await save(r.raw, { checked: Date.now(), etag: r.etag, fileDate: (await fetchFileDate(src)) || m.fileDate || null, warnings });
-  return { raw: r.raw, changed: true };
+  const fileDate = (await fetchFileDate(src)) || m.fileDate || null;
+  if (g !== gen) return { skipped: true };
+  await save(r.raw, { checked: Date.now(), etag: r.etag, fileDate, warnings });
+  return { raw: r.raw, changed: true, etag: r.etag };
 }
 
 // ---------- ticks and preferences (this device only) ----------

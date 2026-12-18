@@ -18,7 +18,8 @@ import { panel, searchResults, TITLES } from "./views/panels.js";
 import { setupView } from "./views/setup.js";
 
 const params = new URLSearchParams(location.search);
-const FIXED_TODAY = /^\d{4}-\d{2}-\d{2}$/.test(params.get("today") || "") ? params.get("today") : null;
+const realDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d + "T12:00:00Z").toISOString().slice(0, 10) === d;
+const FIXED_TODAY = realDay(params.get("today") || "") ? params.get("today") : null;
 const TAB_NAMES = { week: "Week", meets: "Meets", times: "Times" };
 const prefs = Data.prefs();
 
@@ -47,10 +48,15 @@ function refreshFresh() {
 
 function render() {
   refreshFresh();
+  const now = new Date();
+  S.nowMin = now.getHours() * 60 + now.getMinutes();
   const view = $("#view"), tabbar = $("#tabbar");
   const focusKey = keyOf(document.activeElement);
   if (!S.E) {
+    const typed = fieldsOf(view);
     view.innerHTML = String(setupView(S));
+    restoreFields(view, typed);
+    refocus(focusKey, view);
     tabbar.hidden = true;
     document.title = "Swim Squad";
     $(".topbar span").textContent = "Swim Squad";
@@ -79,10 +85,20 @@ function render() {
 /** A key that finds "the same control" after a re-render, so focus isn't lost when the screen is redrawn. */
 function keyOf(el) {
   if (!el || el === document.body) return null;
+  if (el.matches && el.matches("input, textarea")) return el.name ? `[name="${CSS.escape(el.name)}"]` : el.id ? "#" + CSS.escape(el.id) : null;
   const t = el.closest && el.closest("[data-act], [data-go], [data-tab]");
   if (!t) return null;
   return t.dataset.act ? `[data-act="${CSS.escape(t.dataset.act)}"]${t.dataset.arg != null ? `[data-arg="${CSS.escape(t.dataset.arg)}"]` : ""}`
     : t.dataset.go ? `[data-go="${CSS.escape(t.dataset.go)}"]` : null;
+}
+/** What's typed in a form, so a redraw (a background refresh, going online) doesn't wipe a token being pasted. */
+function fieldsOf(root) {
+  const out = {};
+  for (const el of root.querySelectorAll("input[name]:not([type=file]), textarea[name]")) if (el.value !== el.defaultValue) out[el.name] = el.value;
+  return out;
+}
+function restoreFields(root, typed) {
+  for (const [name, v] of Object.entries(typed)) { const el = root.querySelector(`[name="${CSS.escape(name)}"]`); if (el) el.value = v; }
 }
 function refocus(key, root) {
   if (!key) return;
@@ -106,18 +122,24 @@ function renderSheet(prevPanels = S.panels) {
   const body = $(".body", d);
   const keepScroll = sameTop && body ? body.scrollTop : 0;
   const focusKey = sameTop ? keyOf(document.activeElement) : null;
+  const typed = sameTop ? fieldsOf(d) : {};
   let p;
   try { p = panel(S, S.E, top, Data.ticks()); }
   catch (e) { console.error(e); p = { title: "", body: html`<h2 class="ptitle" id="sheet-title" tabindex="-1">Couldn’t show this</h2><p class="note">${e.message}</p>` }; }
   S.titles[top] = p.title;
   const prev = S.panels.length > 1 ? S.panels[S.panels.length - 2] : null;
   d.classList.toggle("tall", !!p.tall);
+  const t = $("#toast"), toastHere = d.contains(t);
+  if (toastHere) document.body.appendChild(t);                    // rescue it from the redraw
   d.innerHTML = String(html`<div class="bar"><span class="grab" aria-hidden="true"></span>
       ${prev ? html`<button class="bt" data-act="back" aria-label="Back to ${titleOf(prev)}">${icon("back")}<span class="crumb" aria-hidden="true">${titleOf(prev)}</span></button>` : ""}
       <button class="bt x" data-act="close" aria-label="Close">${icon("close")}</button></div>
-    <div class="body" tabindex="0">${p.body}</div>${p.dock ? html`<div class="dock">${p.dock}</div>` : ""}`);
+    <div class="body" tabindex="0">${p.body}</div>${p.dock ? html`<div class="dock">${p.dock}</div>` : ""}
+    <div id="sheet-announce" class="sr" role="status" aria-live="polite"></div>`);
+  if (toastHere) d.appendChild(t);
   document.title = (p.title || "Swim Squad") + " · Swim Squad";
   if (sameTop) {
+    restoreFields(d, typed);
     $(".body", d).scrollTop = keepScroll;
     refocus(focusKey, d);
   }
@@ -140,7 +162,7 @@ function syncSheet(prevPanels) {
     return;
   }
   const same = renderSheet(prevPanels);
-  if (!d.open) { showSheet(); document.body.classList.add("locked"); }
+  if (!d.open || d.classList.contains("closing")) { showSheet(); document.body.classList.add("locked"); }
   if (!same) {
     const q = $("#q", d);
     if (q && !S.isIOS) q.focus();
@@ -183,9 +205,10 @@ function goTab(tab) {
   if (h) h.focus({ preventScroll: true });
 }
 
-function setWeek(n) {
+function setWeek(n, push = false) {
   const route = { tab: "week", arg: n ? String(n) : "", panels: S.panels };
-  Router.replace(route);
+  // A jump away from this week adds one history entry, so Back (or the swipe) comes home; stepping week by week doesn't.
+  if (push) Router.push(route); else Router.replace(route);
   apply(route);
   announce(L.week(S.E, L.addDays(S.E, S.E.todayIso, n * 7)).title === "This week" ? "This week" : "Week of " + L.weekRange(S.E, L.startOfWeek(S.E, L.addDays(S.E, S.E.todayIso, n * 7))));
 }
@@ -199,9 +222,10 @@ function open(route) {
   }
   if (!S.panels.length) S.opener = document.activeElement;
   if (route.startsWith("meet:")) S.part = "day";
-  const panels = S.panels.length >= 4 ? [...S.panels.slice(1), route] : [...S.panels, route];
-  const next = { ...current(), panels };
-  Router.push(next);
+  // At most four deep. Dropping the oldest keeps the same number of history entries, so replace rather than push.
+  const full = S.panels.length >= 4;
+  const next = { ...current(), panels: full ? [...S.panels.slice(1), route] : [...S.panels, route] };
+  if (full) Router.replace(next); else Router.push(next);
   apply(next);
 }
 const back = () => Router.pop(current(), 1);
@@ -281,6 +305,9 @@ function onScroll() {
 let toastTimer = null;
 function toast(text, { bad = false, action = null } = {}) {
   const t = $("#toast");
+  // An open panel is a modal dialog in the top layer: anything outside it is hidden and can't be tapped.
+  const host = sheet().open ? sheet() : document.body;
+  if (t.parentNode !== host) host.appendChild(t);
   t.className = "toast" + (bad ? " bad" : "") + (action ? "" : " only");
   t.innerHTML = String(html`<span>${text}</span>${action ? html`<button data-act="toast">${action.label}</button>` : ""}`);
   t._run = action && action.run;
@@ -326,11 +353,12 @@ async function refresh({ quiet = true } = {}) {
   if (!quiet) { S.busy = true; redraw(); }
   try {
     const r = await Data.refresh();
+    if (r.skipped) return;
     S.lastError = null;
     S.meta = Data.meta();
     if (r.changed) {
       if (!setData(r.raw)) {                                       // the new file can't be shown: keep the last good one
-        const prevRaw = await Data.restorePrevious();
+        const prevRaw = await Data.restorePrevious(r.etag);
         if (prevRaw) setData(prevRaw);
         S.meta = Data.meta();
         toast("The new data couldn’t be read, so the previous copy is still showing", { bad: true });
@@ -376,8 +404,10 @@ async function act(name, arg, el) {
   const E = S.E;
   switch (name) {
     case "week": setWeek(arg === "home" ? 0 : S.week + +arg); break;
-    case "jump": S.afterClose = () => setWeek(+arg); closeAll(); break;
+    case "jump": { const from = S.week; S.afterClose = () => setWeek(+arg, from === 0 && +arg !== 0); closeAll(); break; }
     case "past": S.pastOpen = !S.pastOpen; render(); break;
+    case "past-days": S.pastDays = !S.pastDays; render(); break;
+    case "meet-bring": open("meet:" + arg); S.part = "bring"; renderSheet(); break;
     case "course": S.course = arg; S.event = null; Data.setPrefs({ course: arg }); render(); announce(arg === "LC" ? "50 metre pool times" : "25 metre pool times"); break;
     case "event": {
       S.event = arg; render();
@@ -488,7 +518,8 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const setup = Data.parseSetup(f.get("token"));
-  const gh = { repo: (setup && setup.repo) || f.get("repo") || S.defaultRepo, path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || Data.cleanToken(f.get("token")) };
+  const gh = { repo: (setup && setup.repo) || f.get("repo") || S.defaultRepo, path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || Data.cleanToken(f.get("token")),
+    expires: f.get("expires") ? Date.parse(f.get("expires") + "T00:00:00") : null };
   // Update the button and the message in place: redrawing would wipe what was typed.
   const go = $("#gh-go", e.target), box = $("#gh-err", e.target);
   const busy = (on) => { go.disabled = on; go.lastElementChild.textContent = on ? "Connecting…" : "Connect"; };
@@ -537,15 +568,18 @@ document.addEventListener("visibilitychange", () => {
 
 async function start() {
   try {
-    const v = await (await fetch("./version.json", { cache: "no-store" })).json();
+    // Don't let a slow network at the pool hold up the app: give it two seconds, then carry on from what's stored.
+    const v = await Promise.race([fetch("./version.json", { cache: "no-store" }).then((r) => r.json()), new Promise((_, no) => setTimeout(no, 2000))]);
     S.built = v.built + " · " + v.version; S.demoAvailable = !!v.demo;
-  } catch { /* offline: fine */ }
+  } catch { /* offline or slow: fine */ }
 
   // A setup link (…#connect=CODE) connects straight away, then the code is wiped from the address.
   if (location.hash.includes("connect=")) {
     const setup = Data.parseSetup(location.hash);
     history.replaceState(null, "", location.pathname + location.search);
-    if (setup && setup.repo) { try { await Data.connectGitHub(setup); } catch (e) { S.setupError = e.message; } }
+    const had = Data.source();
+    const ok = setup && setup.repo && (!had || confirm(`Replace this phone's data with ${setup.repo}?`));
+    if (ok) { try { await Data.connectGitHub(setup); } catch (e) { S.setupError = e.message; } }
   }
   const c = await Data.cached();
   S.meta = c.meta || {}; S.source = c.source;

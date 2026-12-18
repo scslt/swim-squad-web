@@ -346,6 +346,7 @@ h3.h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 12px; border-radius: 17px; background: var(--color-surface-2); border: 0.5px solid var(--color-border); font-size: var(--font-subhead-size); font-weight: 600; color: var(--color-text); }
 .chip .r { font-variant-numeric: tabular-nums; font-weight: 400; color: var(--color-text-2); }
+button.chip { min-height: 44px; padding-right: 10px; } button.chip::after { content: "›"; font-weight: 400; color: var(--color-text-3); margin-left: 2px; }
 .chip .bad { color: var(--color-danger); }
 .chip.stroke::before { content: ""; width: 4px; align-self: stretch; border-radius: 2px; background: var(--sc, var(--color-text-3)); margin: 2px 0; }
 button.chip { min-height: 44px; padding: 6px 14px; }
@@ -449,3 +450,14 @@ ul.list { list-style: none; margin: 0; padding: 0; }
   .swim { grid-template-columns: 1fr auto; row-gap: 2px; }
   .swim .m { grid-column: 1 / -1; grid-row: 2; }
 }
+.sheet .toast { bottom: calc(var(--sab) + 92px); }
+
+/* race-day card: the meet, what's next, then Directions and Bring */
+.hero.soon { flex-direction: column; align-items: stretch; gap: 12px; padding: 0 0 14px; }
+.hero.soon .open { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 14px 16px 0; min-height: 44px; }
+.hero.soon .btns { padding: 0 16px; flex-wrap: wrap; }
+.hero.soon .btns .btn { flex: 1 1 8rem; }
+.hero.soon .next { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; font-size: var(--font-subhead-size); }
+.hero.soon .next .num { font-size: var(--font-headline-size); color: var(--color-warm); }
+.day.past-toggle { width: 100%; min-height: 44px; align-items: center; padding: 0 16px 0 2px; color: var(--color-text-2); font-size: var(--font-subhead-size); text-align: left; }
+.day.past-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }

@@ -7,8 +7,12 @@
 
 const TABS = ["week", "meets", "times"];
 
+const decode = (x) => { try { return decodeURIComponent(x); } catch { return null; } };
+
+/** A damaged address (a link cut short: "%2") opens Week rather than failing. */
 export function parse(hash = location.hash) {
   const h = hash.replace(/^#\/?/, "");
+  if (h.split(/[!/]/).some((x) => decode(x) === null)) return { tab: "week", arg: "", panels: [] };
   const [main, ...panels] = h.split("!");
   const [tab, ...args] = (main || "").split("/").map(decodeURIComponent);
   return { tab: TABS.includes(tab) ? tab : "week", arg: args.join("/") || "", panels: panels.filter(Boolean).map(decodeURIComponent) };
@@ -19,11 +23,11 @@ export function format({ tab, arg = "", panels = [] }) {
   return "#/" + tab + a + panels.map((p) => "!" + encodeURIComponent(p)).join("");
 }
 
-let listener = null;
+let listener = null, popping = false, popTimer = 0;
 /** Calls `fn(route)` whenever the route changes through Back/Forward. */
 export function listen(fn) {
   listener = fn;
-  addEventListener("popstate", () => fn(parse()));
+  addEventListener("popstate", () => { popping = false; clearTimeout(popTimer); fn(parse()); });
 }
 
 const depth = () => (history.state && history.state.depth) || 0;
@@ -45,7 +49,13 @@ export function push(route) {
 export function pop(current, n = current.panels.length) {
   n = Math.min(n, current.panels.length);
   if (!n) return;
-  if (depth() >= n) { history.go(-n); return; }
+  if (popping) return;                     // a second tap on Close before the first Back has landed would leave the app
+  if (depth() >= n) {
+    popping = true;
+    popTimer = setTimeout(() => { popping = false; }, 1000);
+    history.go(-n);
+    return;
+  }
   const next = { ...current, panels: current.panels.slice(0, current.panels.length - n) };
   history.replaceState({ depth: 0 }, "", format(next));
   if (listener) listener(next);

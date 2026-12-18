@@ -56,6 +56,24 @@ export function hero(E, nx, st, big = false) {
   return html`<button class="card hero" data-go="meet:${nx.meet.id}">${count}<span class="what"><span class="eyebrow">${eyebrow}</span><span class="name">${name}</span>${facts}</span>${chev()}</button>`;
 }
 
+export const directionsHref = (v) => "https://maps.apple.com/?daddr=" + encodeURIComponent(v.maps_query || [v.name, v.address].filter(Boolean).join(", "));
+
+/**
+ * The race-day card (today or tomorrow): what's next by the clock, and the two things a parent needs then,
+ * directions and the kit list, one tap away.
+ */
+export function raceCard(E, rs) {
+  const id = rs.meet.id, name = rs.meet.short || rs.meet.name;
+  const eyebrow = rs.days === 1 ? "Tomorrow" : rs.done ? "Today · racing done" : "Race day · today";
+  const nx = rs.next;
+  const next = nx ? html`<span class="next"><b class="num">${nx.time}</b><span>${nx.title}${nx.races.length ? html` · <b>${nx.races.map((r) => r.event).join(", ")}</b>` : ""}</span></span>`
+    : rs.days === 1 ? html`<span class="next"><span>Times not out yet</span></span>` : "";
+  return html`<section class="card hero soon" aria-labelledby="soon-h">
+    <button class="open" data-go="meet:${id}"><span class="count">${icon("meet")}</span><span class="what"><span class="eyebrow">${eyebrow}</span><span class="name" id="soon-h">${name}</span>${next}</span>${chev()}</button>
+    ${rs.done ? "" : html`<div class="btns">${rs.venue ? html`<a class="btn" href="${directionsHref(rs.venue)}" target="_blank" rel="noopener">${icon("nav")}Directions</a>` : ""}
+      ${rs.bring ? html`<button class="btn quiet" data-act="meet-bring" data-arg="${id}">${icon("bag")}Bring · ${rs.bring}</button>` : ""}</div>`}</section>`;
+}
+
 /** A list row that opens something. */
 export const navRow = (route, title, sub, lead) =>
   html`<button class="row" data-go="${route}">${lead ? icon(lead, null, "lead") : ""}<span class="grow"><span class="t">${title}</span>${sub ? html`<span class="sub">${sub}</span>` : ""}</span>${chev()}</button>`;

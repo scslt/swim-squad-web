@@ -26,6 +26,9 @@ function render(v) {
   return esc(v);
 }
 
+/** A link from the data, only if it's a web address (never javascript:, data: and the like). */
+export const safeUrl = (u) => { try { const x = new URL(String(u)); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
+
 /** An icon from the sprite in index.html. Decorative unless given a label. */
 export const icon = (name, label, cls = "") =>
   raw(`<svg class="i i-${name}${cls ? " " + cls : ""}"${label ? ` role="img" aria-label="${esc(label)}"` : ' aria-hidden="true"'} focusable="false"><use href="#i-${name}"/></svg>`);
@@ -51,9 +54,12 @@ export function sheet() {
   return d;
 }
 
-/** Opens the sheet (animating up) unless it's already open. */
+let closing = null;                          // the close animation in progress, so a new open can cancel it
+
+/** Opens the sheet (animating up) unless it's already open. Cancels a close that's still animating. */
 export function showSheet() {
   const d = sheet();
+  if (closing) { closing.cancel(); closing = null; }
   if (d.open) return d;
   d.classList.remove("closing");
   d.showModal();
@@ -61,23 +67,32 @@ export function showSheet() {
   return d;
 }
 
-/** Animates the sheet down and closes it. Resolves when it's gone. */
+/**
+ * Animates the sheet down and closes it. Resolves when it's gone; never resolves if showSheet() reopens it first
+ * (Back then Forward quickly, or a tap inside the sheet as it slides away).
+ */
 export function hideSheet() {
   const d = sheet();
   if (!d.open) return Promise.resolve();
+  if (closing) return closing.promise;
   if (reduced()) { d.close(); return Promise.resolve(); }
   d.style.transform = "";                    // a drag may have left it part-way down: animate from there
   d.classList.add("closing");
-  return new Promise((ok) => {
-    const done = () => { d.removeEventListener("transitionend", done); clearTimeout(t); d.classList.remove("closing"); d.style.transform = ""; d.close(); ok(); };
-    const t = setTimeout(done, 420);
-    d.addEventListener("transitionend", done);
-  });
+  let ok;
+  const promise = new Promise((r) => (ok = r));
+  const stop = () => { d.removeEventListener("transitionend", onEnd); clearTimeout(t); d.classList.remove("closing"); };
+  const done = () => { stop(); closing = null; d.style.transform = ""; d.close(); ok(); };
+  const onEnd = (e) => { if (e.target === d) done(); };      // not a child's transition bubbling up
+  const t = setTimeout(done, 420);
+  d.addEventListener("transitionend", onEnd);
+  closing = { promise, cancel: stop };
+  return promise;
 }
 
 /** Polite announcements for VoiceOver ("Updated", "Ticked off") that don't move focus. */
 export function announce(text) {
-  const r = $("#announce");
+  const d = $("#sheet");
+  const r = (d && d.open && $("#sheet-announce", d)) || $("#announce");   // outside an open dialog, VoiceOver ignores it
   if (!r) return;
   r.textContent = "";
   setTimeout(() => { r.textContent = text; }, 50);

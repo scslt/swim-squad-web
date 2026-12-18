@@ -138,6 +138,20 @@ export function nextRace(E) {
 // ---------- Week ----------
 
 /** Everything that concerns him on one day, in time order. */
+/**
+ * The next race when it's today or tomorrow: what's next on the day (by the clock, `nowMin` minutes after midnight),
+ * how many things to bring, and the pool. Null otherwise. Drives the race-day card at the top of Week.
+ */
+export function raceSoon(E, nowMin) {
+  const nx = nextRace(E);
+  if (!nx || nx.days > 1) return null;
+  const plan = meetPlan(E, nx.meet.id);
+  const day = plan && plan.days.find((d) => d.date === nx.date);
+  const steps = day ? day.steps.filter((x) => x.time) : [];
+  const next = nx.days === 0 ? steps.find((x) => minutes(x.time) >= nowMin) || null : steps[0] || null;
+  return { ...nx, next, done: nx.days === 0 && steps.length > 0 && !next, bring: plan ? plan.bring.length : 0, venue: plan ? plan.venue : null };
+}
+
 export function weekLines(E, d) {
   const out = [];
   const put = (sort, line) => out.push({ sort, n: out.length, line });   // sort: minutes since midnight
@@ -236,6 +250,19 @@ export function todos(E, ticked = new Set()) {
     }
   }
   return out.map((x, i) => ({ x, i })).sort((a, b) => (a.x.sort === b.x.sort ? a.i - b.i : a.x.sort - b.x.sort)).map((y) => y.x);
+}
+
+/** To-dos the parent has ticked that are still current (due from a week ago on): kept so a tick can be undone. */
+export function doneTodos(E, ticked = new Set()) {
+  const out = [];
+  for (const d of E.allDeadlines()) {
+    const n = E.days(d.date), key = tickKey(d);
+    if (!ticked.has(key) || d.optional || d.skipped || n < -7 || n > 60) continue;
+    const isEntry = /entry|enter/i.test(d.what);
+    const what = E.shortWhat(d.what);
+    out.push({ id: "dl-" + key, sort: n, title: isEntry ? "Enter " + d.meet : d.meet === "Club" ? what : d.meet + ": " + what, due: null, urgent: false, tickKey: key, route: d.meetId ? `meet:${d.meetId}` : null });
+  }
+  return out.sort((a, b) => a.sort - b.sort);
 }
 
 /** The last date with anything planned from today on (at least five weeks ahead). */
@@ -423,12 +450,13 @@ export function meetDetails(E, id) {
   const m = (E.D.meets || []).find((x) => x.id === id);
   if (!m) return null;
   const res = E.meetResults(m);
+  const timed = new Set(pbRows(E, m.course || "SC", true).map((r) => r.event));     // only link to an event with a time
   const races = (m.entries || []).map((e) => {
     const r = res.find((x) => x.event === e.event);
     return { event: e.event, eventNo: e.event_no || null, entryTime: e.entry_time || null, estimate: !!e.entry_estimate,
       result: r ? r.time : null, place: r ? r.place || null : null, medal: r ? r.medal || null : null, isPB: !!r && isPBSwim(E, r),
       heatLane: [e.heat && "Heat " + e.heat, e.lane && "lane " + e.lane].filter(Boolean).join(", ") || null,
-      problem: BAD[e.status] || null, dqReason: e.dq_reason || null, route: `stroke:${m.course || "SC"}:${e.event}` };
+      problem: BAD[e.status] || null, dqReason: e.dq_reason || null, route: timed.has(e.event) ? `stroke:${m.course || "SC"}:${e.event}` : null };
   });
   const v = E.venue(m.venue);
   const facts = [];
@@ -444,8 +472,9 @@ export function meetDetails(E, id) {
   if (rules.length) folds.push({ title: "Rules & poolside", items: rules });
   if ((m.notes || []).length) folds.push({ title: "Notes", items: m.notes });
   const info = [m.summary, m.status_note, m.promoter && "Promoter: " + m.promoter, m.level && "Level: " + m.level, m.licence && "Licence: " + m.licence, m.age_groups && "Age groups: " + m.age_groups].filter(Boolean);
-  if (info.length) folds.push({ title: "About the meet", items: info });
-  const deadlines = (m.deadlines || []).map((d) => ({ date: d.date, label: E.fmt(d.date), what: E.shortWhat(d.what), time: d.time || null, done: !!d.done, optional: !!d.optional, link: d.link || null }));
+  if (info.length) folds.push({ title: "More about the meet", items: info });
+  const deadlines = (m.deadlines || []).map((d) => ({ date: d.date, label: E.fmt(d.date), what: E.shortWhat(d.what), time: d.time || null, done: !!d.done, optional: !!d.optional, link: d.link || null }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const relays = (m.relays || []).filter((q) => q.status !== "withdrawn").map((q) => ({ event: relayName(q.event), leg: q.leg || null, time: q.split || q.time || null, medal: q.medal || null }));
   let eligibility = null;
   try { const h = E.eligibilityRows(m); if (h && /<tr/.test(h)) eligibility = h; } catch { /* the reference changed: leave it out */ }
@@ -463,6 +492,13 @@ export function gridSlot(event) {
 }
 export const strokeOf = (ev) => (/relay/i.test(ev) ? "relay" : /IM$/.test(ev) ? "im" : /Back/.test(ev) ? "back" : /Breast/.test(ev) ? "breast" : /Fly/.test(ev) ? "fly" : "free");
 
+/** "16.91s to go", or "1:50.94 to go" once it's a minute or more. */
+export function gapText(sec) {
+  if (sec < 60) return sec.toFixed(2) + "s to go";
+  const m = Math.floor(sec / 60), r = sec - m * 60;
+  return `${m}:${r.toFixed(2).padStart(5, "0")} to go`;
+}
+
 /** The gap to the primary standard: { level, time, gap ("16.91s to go") or achieved label }. */
 export function target(E, event, course, pbSeconds) {
   const tg = E.stdTarget(event, course);
@@ -471,7 +507,7 @@ export function target(E, event, course, pbSeconds) {
   for (let i = 0; i < tg.levels.length; i++) {
     if (tg.times[i] && pbSeconds != null && pbSeconds <= E.sec(tg.times[i])) return { name, time: tg.times[i], achieved: tg.levels[i].label, gap: null };
   }
-  const gap = pbSeconds == null ? null : (pbSeconds - E.sec(tg.times[0])).toFixed(2) + "s to go";
+  const gap = pbSeconds == null ? null : gapText(pbSeconds - E.sec(tg.times[0]));
   return { name, time: tg.times[0], achieved: null, gap };
 }
 
@@ -495,6 +531,17 @@ export function featuredPB(rows) {
   const dropped = rows.filter((r) => r.drop != null);
   if (dropped.length) return dropped.reduce((a, b) => (b.drop > a.drop ? b : a));
   return rows.reduce((a, b) => (!a || b.set > a.set ? b : a), null);
+}
+
+/** The event of the most recent swim in this pool length (what a parent most likely wants after a meet), else featuredPB. */
+export function latestPB(E, course, rows) {
+  const have = new Map(rows.map((r) => [r.event, r]));
+  let best = null;                                   // the latest date; on the same day, the swim listed last
+  for (const r of E.D.results || []) {
+    if ((r.course || "SC") !== course || !r.date || E.days(r.date) > 0 || !have.has(r.event)) continue;
+    if (!best || r.date >= best.date) best = r;
+  }
+  return best ? have.get(best.event) : featuredPB(rows);
 }
 
 /** Every PB at a glance: distances down the side, strokes across the top. */
@@ -545,7 +592,7 @@ export function qualifying(E) {
       const times = levels.map((l) => ((s[course][l.key] || {})[out.group] || {})[ev] || null);
       let made = null;
       if (pb) for (let i = 0; i < levels.length; i++) if (times[i] && pb.s <= E.sec(times[i])) { made = levels[i].label; break; }
-      const gap = pb && !made && times[0] ? (pb.s - E.sec(times[0])).toFixed(2) + "s to go" : null;
+      const gap = pb && !made && times[0] ? gapText(pb.s - E.sec(times[0])) : null;
       return { event: ev, times, pb: pb ? pb.r.time : null, unofficial: !!(pb && pb.unofficial), made, gap };
     });
     out.courses.push({ course, levels: levels.map((l) => l.label), rows });

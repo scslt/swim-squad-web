@@ -1,8 +1,8 @@
 // Panels: what slides up when something is tapped. One panel at a time; going deeper inside it shows a back button.
 // Each returns { title, body, dock?, tall? }. `title` names the panel (dialog label and the back button of the next one).
-import { html, raw, icon } from "../ui.js";
+import { html, raw, icon, safeUrl } from "../ui.js";
 import * as L from "../core/logic.js";
-import { status, chev, medal, pbStar, line, todo, navRow } from "./common.js";
+import { status, chev, medal, pbStar, line, todo, navRow, directionsHref } from "./common.js";
 import { meetRow } from "./meets.js";
 import { eventCard, spokenEvent } from "./times.js";
 
@@ -10,7 +10,7 @@ const ph = (title, sub, aside = "") =>
   html`<div class="phead"><div><h2 class="ptitle" id="sheet-title" tabindex="-1">${title}</h2>${sub ? html`<p class="psub">${sub}</p>` : ""}</div>${aside}</div>`;
 const gone = (what) => ({ title: what, body: html`${ph(what)}<p class="note">This isn’t in the data any more. It may have been removed in the last update.</p>` });
 
-export const directionsHref = (v) => "https://maps.apple.com/?daddr=" + encodeURIComponent(v.maps_query || [v.name, v.address].filter(Boolean).join(", "));
+export { directionsHref };
 const directions = (v) => html`<a class="btn" href="${directionsHref(v)}" target="_blank" rel="noopener">${icon("nav")}Directions</a>`;
 
 const KIT = [[/goggle/i, "goggles"], [/towel/i, "bag"], [/drink|water|squash|bottle/i, "bottle"], [/snack|food|lunch|banana/i, "food"],
@@ -20,9 +20,13 @@ const kitIcon = (item) => (KIT.find(([re]) => re.test(item)) || [null, "done"])[
 
 // ---------- a meet ----------
 
-function step(s) {
-  const chips = s.races.length ? html`<div class="chips">${s.races.map((r) =>
-    html`<span class="chip stroke s-${L.strokeOf(r.event)}"><span>${r.event}</span>${r.problem ? html`<span class="bad">${r.problem}</span>` : r.result ? html`<span class="r">${r.result}</span>` : ""}${r.isPB ? pbStar() : ""}${medal(r.medal)}</span>`)}</div>` : "";
+function step(s, timed, course) {
+  const chips = s.races.length ? html`<div class="chips">${s.races.map((r) => {
+    const inner = html`<span>${r.event}</span>${r.problem ? html`<span class="bad">${r.problem}</span>` : r.result ? html`<span class="r">${r.result}</span>` : ""}${r.isPB ? pbStar() : ""}${medal(r.medal)}`;
+    // A race with a time to show opens it (PB, every swim, the gap to the county time); otherwise it's just a label.
+    return timed.has(r.event) ? html`<button class="chip stroke s-${L.strokeOf(r.event)}" data-go="stroke:${course}:${r.event}">${inner}</button>`
+      : html`<span class="chip stroke s-${L.strokeOf(r.event)}">${inner}</span>`;
+  })}</div>` : "";
   return html`<li class="step${s.key ? " key" : ""}"><span class="tm">${s.time || ""}</span><span class="rail" aria-hidden="true"></span>
     <div class="what"><span class="t">${s.title}</span>${s.detail ? html`<span class="sub">${s.detail}</span>` : ""}${chips}</div></li>`;
 }
@@ -33,8 +37,8 @@ function meetDetailsHTML(E, id, swFirst) {
   if (d.races.length) {
     const anyResult = d.races.some((r) => r.result);
     h = html`<section aria-labelledby="races-h"><h3 class="h" id="races-h">${anyResult ? "Results" : html`Entries<span class="aside">${d.races.some((r) => r.estimate) ? "entry times; grey = coach’s estimate" : "entry times"}</span>`}</h3><div class="card list">${d.races.map((r) =>
-      html`<button class="row" data-go="${r.route}"><span class="grow"><span class="t s-${L.strokeOf(r.event)}">${r.event}</span>${r.heatLane ? html`<span class="sub">${r.heatLane}</span>` : ""}${r.dqReason ? html`<span class="sub">${r.dqReason}</span>` : ""}</span>
-        ${r.problem ? status({ tone: "crit", label: r.problem }) : r.result ? html`${r.isPB ? pbStar() : ""}${medal(r.medal)}<span class="value num">${r.result}</span>` : html`<span class="value num${r.estimate ? " small" : ""}">${r.entryTime || ""}${r.estimate ? html`<span class="sr"> (coach estimate)</span>` : ""}</span>`}${chev()}</button>`)}</div>
+      html`<${raw(r.route ? "button" : "div")} class="row"${r.route ? html` data-go="${r.route}"` : ""}><span class="grow"><span class="t s-${L.strokeOf(r.event)}">${r.event}</span>${r.heatLane ? html`<span class="sub">${r.heatLane}</span>` : ""}${r.dqReason ? html`<span class="sub">${r.dqReason}</span>` : ""}</span>
+        ${r.problem ? status({ tone: "crit", label: r.problem }) : r.result ? html`${r.isPB ? pbStar() : ""}${medal(r.medal)}<span class="value num">${r.result}</span>` : html`<span class="value num${r.estimate ? " small" : ""}">${r.entryTime || ""}${r.estimate ? html`<span class="sr"> (coach estimate)</span>` : ""}</span>`}${r.route ? chev() : ""}</${raw(r.route ? "button" : "div")}>`)}</div>
 </section>`;
   } else if (d.entriesNote) h = html`<div class="card"><p class="sub">${d.entriesNote}</p></div>`;
   if (d.relays.length) h = html`${h}<div class="card list">${d.relays.map((q) => html`<div class="row"><span class="grow"><span class="t">${q.event}</span>${q.leg ? html`<span class="sub">${q.leg}</span>` : ""}</span>${medal(q.medal)}<span class="value num">${q.time || ""}</span></div>`)}</div>`;
@@ -46,10 +50,10 @@ function meetDetailsHTML(E, id, swFirst) {
     ? html`<button class="row fact" data-go="${route}"><span class="grow"><span class="k">${k}</span><span class="t">${v}</span></span>${chev()}</button>`
     : html`<div class="row fact"><span class="grow"><span class="k">${k}</span>${v}</span></div>`)}</div></section>`;
   const folds = d.folds.map((f) => html`<details><summary>${f.title}${chev()}</summary><div class="inner"><ul>${f.items.map((x) => html`<li>${x}</li>`)}</ul></div></details>`);
-  if (d.eligibility) folds.push(html`<details><summary>Events ${swFirst} could enter${chev()}</summary><div class="inner table-wrap" data-scroll-x tabindex="0" role="region" aria-label="Events ${swFirst} could enter, scrolls sideways"><table>${raw(d.eligibility)}</table></div></details>`);
+  if (d.eligibility) folds.push(html`<details><summary>Events ${swFirst} could enter${chev()}</summary><div class="inner table-wrap" data-scroll-x tabindex="0" role="region" aria-label="Events ${swFirst} could enter, scrolls sideways">${raw(String(d.eligibility).replace(/\sstyle="[^"]*"/g, ""))}</div></details>`);
   if (d.standard) folds.push(html`<button class="row" data-go="qualifying"><span class="grow t">Qualifying times</span>${chev()}</button>`);
   if (folds.length) h = html`${h}<div class="card list">${folds}</div>`;
-  if (d.entryLink) h = html`${h}<a class="btn quiet" href="${d.entryLink}" target="_blank" rel="noopener">${icon("link")}Entry form</a>`;
+  if (safeUrl(d.entryLink)) h = html`${h}<a class="btn quiet" href="${safeUrl(d.entryLink)}" target="_blank" rel="noopener">${icon("link")}Entry form</a>`;
   return h;
 }
 
@@ -57,10 +61,13 @@ function meetPanel(S, E, id, ticks) {
   const p = L.meetPlan(E, id, ticks);
   if (!p) return gone("Meet");
   const sw = L.swimmer(E);
+  const course = p.meet.course || "SC";
+  const timed = new Set(L.pbRows(E, course, true).map((r) => r.event));
+  const multi = p.days.length > 1;
   let h = ph(p.name, html`${p.dates} · <b>${p.when}</b>`, status(p.status, { pill: true }));
   if (p.todos.length) h = html`${h}<div class="card list">${p.todos.map((t) => todo({ ...t, route: null }))}</div>`;
   h = html`${h}<div class="seg" role="tablist" aria-label="Meet">
-    ${[["day", "The day"], ["bring", "Bring"], ["details", "Details"]].map(([k, label]) =>
+    ${[["day", multi ? "The days" : "The day"], ["bring", "Bring"], ["details", "Details"]].map(([k, label]) =>
       html`<button role="tab" id="tab-${k}" aria-controls="part" aria-selected="${S.part === k}" data-act="part" data-arg="${k}">${label}</button>`)}</div>`;
   let part;
   if (S.part === "bring") {
@@ -70,12 +77,17 @@ function meetPanel(S, E, id, ticks) {
     part = meetDetailsHTML(E, id, sw.first || "the swimmer");
   } else {
     part = "";
-    if (p.timesTBC) part = html`<div class="banner info">${icon("clock")}<span>Times not confirmed yet. They’ll appear here when the club sends them.</span></div>`;
-    for (const d of p.days) {
+    const planned = p.days.filter((d) => d.steps.length);
+    if (p.timesTBC || !planned.length) part = html`<div class="banner info">${icon("clock")}<span>Times not out yet. They’ll appear here when the club sends them.</span></div>`;
+    // Days with nothing planned are one line of dates, not a heading and an empty note each.
+    const empty = p.days.filter((d) => !d.steps.length);
+    if (multi && empty.length) part = html`${part}<p class="note">${planned.length ? "No times yet for " : ""}${empty.map((d) => d.label).join(" · ")}</p>`;
+    for (const d of planned) {
       if (p.days.length > 1) part = html`${part}<h3 class="h">${d.label}</h3>`;
-      part = html`${part}${d.steps.length ? html`<ol class="card steps" role="list">${d.steps.map(step)}</ol>` : html`<p class="note">Nothing planned for this day yet.</p>`}`;
+      part = html`${part}${d.steps.length ? html`<ol class="card steps" role="list">${d.steps.map((x) => step(x, timed, course))}</ol>` : html`<p class="note">Nothing planned for this day yet.</p>`}`;
     }
-    if (p.venue) part = html`${part}<div class="card list">${navRow(`venue:${p.meet.venue}`, E.vshort(p.venue), "Pool, parking and directions", "pin")}</div>`;
+    const soonish = p.days.length > 0 && !E.meetAbsence(p.meet) && E.days(p.days[p.days.length - 1].date) >= 0;
+    if (p.venue || (hasUnwell(E) && soonish)) part = html`${part}<div class="card list">${p.venue ? navRow(`venue:${p.meet.venue}`, E.vshort(p.venue), "Pool, parking and directions", "pin") : ""}${soonish ? cantMake(E) : ""}</div>`;
   }
   h = html`${h}<div id="part" role="tabpanel" aria-labelledby="tab-${S.part}">${part}</div>`;
   const dock = html`<div class="btns">${p.venue ? directions(p.venue) : ""}
@@ -103,7 +115,7 @@ function sessionPanel(E, index) {
   let h = ph(s.title, html`Every ${s.day} · <b class="num">${s.time}</b>${s.venue ? " · " + s.venue.name : ""}`);
   if (s.note) h = html`${h}<p class="note">${s.note}</p>`;
   if (s.next.length) h = html`${h}<section aria-labelledby="nx-h"><h3 class="h" id="nx-h">Next</h3><div class="card list">${s.next.map((n) => html`<div class="row"><span class="grow${n.off ? " sub" : ""}">${n.label}</span>${n.off ? status({ tone: "crit", label: n.reason || "Not going" }) : ""}</div>`)}</div></section>`;
-  if (s.venue) h = html`${h}<div class="card list">${navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin")}</div>`;
+  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E)}</div>`;
   return { title: "Training", body: h, dock: s.venue ? html`<div class="btns">${directions(s.venue.maps)}</div>` : "" };
 }
 
@@ -113,7 +125,7 @@ function clubEventPanel(E, id) {
   let h = ph(e.title, e.when, e.notGoing ? status({ tone: "crit", label: "Not going" }, { pill: true }) : "");
   if (e.detail) h = html`${h}<div class="card"><p>${e.detail}</p></div>`;
   if (e.place) h = html`${h}<div class="card list">${e.venueId ? navRow(`venue:${e.venueId}`, e.place, "Pool details", "pin") : html`<div class="row">${icon("pin", null, "lead")}<span class="grow">${e.place}</span></div>`}</div>`;
-  const dock = e.link ? html`<div class="btns"><a class="btn" href="${e.link}" target="_blank" rel="noopener">${icon("link")}${e.deadline ? "Open the form" : "Open link"}</a></div>` : "";
+  const dock = safeUrl(e.link) ? html`<div class="btns"><a class="btn" href="${safeUrl(e.link)}" target="_blank" rel="noopener">${icon("link")}${e.deadline ? "Open the form" : "Open link"}</a></div>` : "";
   return { title: e.title, body: h, dock };
 }
 
@@ -141,8 +153,11 @@ function weeksPanel(S, E) {
 }
 
 function todosPanel(E, ticks) {
-  const list = L.todos(E, ticks);
-  return { title: "To do", body: html`${ph("To do", `${list.length} ${list.length === 1 ? "thing" : "things"} in the next two months`)}<div class="card list">${list.map((t) => todo(t))}</div>` };
+  const list = L.todos(E, ticks), done = L.doneTodos(E, ticks);
+  let h = ph("To do", list.length ? `${list.length} ${list.length === 1 ? "thing" : "things"} in the next two months` : "Nothing left in the next two months");
+  if (list.length) h = html`${h}<div class="card list">${list.map((t) => todo(t))}</div>`;
+  if (done.length) h = html`${h}<section aria-labelledby="done-h"><h3 class="h" id="done-h">Done<span class="aside">tap the tick to undo</span></h3><div class="card list done">${done.map((t) => todo(t, true))}</div></section>`;
+  return { title: "To do", body: h };
 }
 
 // ---------- search ----------
@@ -163,7 +178,7 @@ export function searchResults(S, E) {
 
 function searchPanel(S, E) {
   return { title: "Search", tall: true, body: html`<h2 class="sr" id="sheet-title" tabindex="-1">Search</h2>
-    <div class="search">${icon("search")}<input id="q" type="search" placeholder="Meets, strokes, days, pools" value="${S.q}" aria-label="Search meets, strokes, days and pools" autocomplete="off" autocorrect="off" enterkeyhint="search"></div>
+    <div class="search">${icon("search")}<input id="q" type="search" autofocus placeholder="Meets, strokes, days, pools" value="${S.q}" aria-label="Search meets, strokes, days and pools" autocomplete="off" autocorrect="off" enterkeyhint="search"></div>
     <div id="results">${searchResults(S, E)}</div>` };
 }
 
@@ -194,13 +209,17 @@ function swimmerPanel(S, E) {
   return { title: sw.first || "Swimmer", body: h, tall: true };
 }
 
+const hasUnwell = (E) => (E.D.contacts || []).some((c) => /unwell/i.test(c.role || ""));
+/** "Can't make it?": the one route to who to tell, from the places a parent finds out he's ill. */
+const cantMake = (E) => (hasUnwell(E) ? navRow("unwell", "Can’t make it?", "Who to tell", "heart") : "");
+
 function contactsPanel(E, onlyUnwell) {
   const who = L.swimmer(E).first || "the swimmer";
   const list = (E.D.contacts || []).filter((c) => !onlyUnwell || /unwell/i.test(c.role || ""));
   const title = onlyUnwell ? "If unwell" : "Contacts";
   return { title, body: html`${ph(title, onlyUnwell ? `Tell them before the session if ${who} can’t swim.` : "")}<div class="card list">${list.map((c) => html`<div class="row"><span class="grow"><span class="t">${c.name}</span>${c.role ? html`<span class="sub">${c.role}</span>` : ""}</span>
     ${c.phone ? html`<a class="fab" href="tel:${c.phone.replace(/\s+/g, "")}" aria-label="Call ${c.name}">${icon("phone")}</a>` : ""}
-    ${c.email ? html`<a class="fab" href="mailto:${c.email}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`)}</div>` };
+    ${c.email ? html`<a class="fab" href="mailto:${c.email}${onlyUnwell ? "?subject=" + encodeURIComponent(`${who} can’t swim`) : ""}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`)}</div>` };
 }
 
 function poolsPanel(E) {
@@ -249,15 +268,16 @@ function medalsPanel(E) {
 function qualifyingPanel(E) {
   const q = L.qualifying(E);
   if (!q) return { title: "Qualifying", body: html`${ph("Qualifying times")}<p class="note">No qualifying times in the data.</p>` };
-  let h = ph("Qualifying times", `${q.name} · age group ${q.group}`);
+  let h = ph("Qualifying times", `${q.name} · age group ${String(q.group).replace(/(\d)-(\d)/g, "$1–$2")}`);
   for (const c of q.courses) {
     const label = c.course === "LC" ? "50m pool" : "25m pool";
-    // A list, not a table: a table of five columns doesn't fit a phone, and scrolling sideways hides the answer.
-    h = html`${h}<section><h3 class="h">${label}</h3><ul class="card list qual">${c.rows.map((r) => {
-      const levels = c.levels.map((l, i) => r.times[i] ? `${l} ${r.times[i]}` : null).filter(Boolean).join(" · ");
-      return html`<li class="row"><span class="grow"><span class="t">${r.event}</span><span class="sub num">${levels || "No times set"}</span></span>
-        <span class="end"><span class="value num">${r.pb || "No PB"}</span>${r.made ? status({ tone: "good", label: r.made }, { pill: true }) : r.gap ? html`<span class="sub num">${r.gap}</span>` : ""}</span></li>`;
-    })}</ul></section>`;
+    // A list, not a table. Events he has swum come first; the rest wait behind "Show all" so the answer isn't buried.
+    const row = (r) => html`<li class="row"><span class="grow"><span class="t">${r.event}</span><span class="sub num">${c.levels[0]} ${r.times[0] || "–"}</span>${r.times[1] ? html`<span class="sub small num">${c.levels[1]} ${r.times[1]}</span>` : ""}</span>
+        <span class="end"><span class="value num">${r.pb || ""}</span>${r.made ? status({ tone: "good", label: r.made }, { pill: true }) : r.gap ? html`<span class="sub num">${r.gap}</span>` : ""}</span></li>`;
+    const swum = c.rows.filter((r) => r.pb), rest = c.rows.filter((r) => !r.pb);
+    h = html`${h}<section><h3 class="h">${label}</h3>
+      ${swum.length ? html`<ul class="card list qual">${swum.map(row)}</ul>` : html`<p class="note">No times in a ${label} yet.</p>`}
+      ${rest.length ? html`<details class="card list"><summary>${rest.length} more ${rest.length === 1 ? "event" : "events"} not swum yet${chev()}</summary><ul class="list qual">${rest.map(row)}</ul></details>` : ""}</section>`;
   }
   if (q.note) h = html`${h}<p class="note">${q.note}</p>`;
   return { title: "Qualifying", body: h, tall: true };
@@ -275,7 +295,8 @@ export function dataForm(S, level = 3) {
       <label class="field">Token or setup code<input type="text" name="token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_…" aria-describedby="gh-err"></label>
       <details${needRepo ? raw(" open") : ""}><summary>Repository and file${chev()}</summary><div class="inner stack">
         <label class="field">Repository<input type="text" name="repo" value="${gh.repo || S.defaultRepo}" placeholder="owner/swim-squad-data" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-        <label class="field">File<input type="text" name="path" value="${gh.path || "swim-data.json"}" autocapitalize="off" autocorrect="off" spellcheck="false"></label></div></details>
+        <label class="field">File<input type="text" name="path" value="${gh.path || "swim-data.json"}" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label class="field">Token runs out on <span class="sub">(optional: the app reminds you 2 weeks before)</span><input type="date" name="expires" value="${gh.expires ? new Date(gh.expires).toISOString().slice(0, 10) : ""}"></label></div></details>
       <p class="err" id="gh-err" role="alert">${S.setupError || ""}</p>
       <button class="btn" type="submit" id="gh-go">${icon("cloud")}<span>Connect</span></button>
     </form></section>

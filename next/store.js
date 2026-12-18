@@ -11,7 +11,7 @@ function idb() {
     if (typeof indexedDB === "undefined") { fail(new Error("no IndexedDB")); return; }
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => ok(req.result);
+    req.onsuccess = () => { req.result.onclose = () => { dbp = null; }; ok(req.result); };   // iOS can close it in the background
     req.onerror = () => fail(req.error);
   }).catch((e) => { dbp = null; throw e; });
   return dbp;
@@ -36,13 +36,16 @@ function lsSet(key, value) {
 
 /** A large value (the swim data): IndexedDB, else localStorage, else memory. */
 export async function getBig(key) {
-  try { const v = await tx("readonly", (s) => s.get(key)); if (v !== undefined) return v; } catch { /* fall back */ }
-  return lsGet("swim.big." + key);
+  // A localStorage copy only exists when the last IndexedDB write failed, so it's the newer one: prefer it.
+  const ls = lsGet("swim.big." + key);
+  if (ls != null) return ls;
+  try { const v = await tx("readonly", (s) => s.get(key)); if (v !== undefined) return v; } catch { dbp = null; }
+  return null;
 }
 export async function setBig(key, value) {
   memory.set("swim.big." + key, value);
   try { await tx("readwrite", (s) => (value == null ? s.delete(key) : s.put(value, key))); lsSet("swim.big." + key, null); return true; }
-  catch { return lsSet("swim.big." + key, value); }
+  catch { dbp = null; return lsSet("swim.big." + key, value); }
 }
 
 export const get = lsGet;

@@ -1,7 +1,7 @@
 // The Week tab: what's on, day by day, with the next race and anything to do at the top.
 import { html, icon } from "../ui.js";
 import * as L from "../core/logic.js";
-import { top, line, todo, hero, chev, foot } from "./common.js";
+import { top, line, todo, hero, raceCard, chev, foot } from "./common.js";
 
 export function weekView(S, E, ticks) {
   const w = L.week(E, L.addDays(E, E.todayIso, S.week * 7));
@@ -17,17 +17,25 @@ export function weekView(S, E, ticks) {
   const lead = [];
   if (w.isThisWeek && S.expiry) lead.push(html`<button class="banner warn tap" data-go="data">${icon("warn")}<span class="grow">${S.expiry.text}</span>${chev()}</button>`);
   if (w.isThisWeek) {
-    const nx = L.nextRace(E);
-    if (nx) lead.push(hero(E, nx, L.statusOf(E, nx.meet)));
-    const list = L.todos(E, ticks);
-    if (list.length) {
+    const soon = L.raceSoon(E, S.nowMin);
+    const nx = soon || L.nextRace(E);
+    if (soon) lead.push(raceCard(E, soon));
+    else if (nx) lead.push(hero(E, nx, L.statusOf(E, nx.meet)));
+    const list = L.todos(E, ticks), done = L.doneTodos(E, ticks);
+    if (list.length || done.length) {
       const shown = list.slice(0, 3);
+      const more = list.length > 3 ? `All ${list.length} to-dos` : done.length ? `Done · ${done.length}` : "";
       lead.push(html`<section aria-labelledby="todo-h"><h2 class="h" id="todo-h">To do${list.length > 3 ? html`<span class="aside">${list.length}</span>` : ""}</h2>
-        <div class="card list">${shown.map((t) => todo(t))}${list.length > 3 ? html`<button class="row more-row" data-go="todos"><span class="grow">All ${list.length} to-dos</span>${chev()}</button>` : ""}</div></section>`);
+        <div class="card list">${shown.map((t) => todo(t))}${!list.length ? html`<div class="row"><span class="grow sub">All done for now</span></div>` : ""}${more ? html`<button class="row more-row" data-go="todos"><span class="grow">${more}</span>${chev()}</button>` : ""}</div></section>`);
     }
   }
 
-  const days = w.days.map((d) => {
+  // This week starts at today: the days already gone fold into one line above it.
+  const gone = w.isThisWeek ? w.days.filter((d) => E.days(d.date) < 0) : [];
+  const foldPast = gone.length > 0 && !S.pastDays;
+  const pastRow = gone.length ? html`<button class="day past-toggle" data-act="past-days" aria-expanded="${!foldPast}">
+      <span class="grow">${foldPast ? `${gone[0].wd}${gone.length > 1 ? "–" + gone[gone.length - 1].wd : ""} · ${gone.length === 1 ? "1 earlier day" : gone.length + " earlier days"}` : "Hide earlier days"}</span>${icon("down", null, "chev")}</button>` : "";
+  const days = w.days.filter((d) => !foldPast || E.days(d.date) >= 0).map((d) => {
     const p = L.dateParts(E, d.date);
     const label = `${L.weekdayLong(E, d.date)} ${d.day} ${p.monthLong}${d.isToday ? ", today" : ""}`;
     const past = E.days(d.date) < 0;
@@ -37,6 +45,6 @@ export function weekView(S, E, ticks) {
   });
 
   return html`${top("Week", sw)}${nav}${lead}
-    <section aria-labelledby="days-h"><h2 class="sr" id="days-h">${spoken}</h2><div class="card days" id="days">${days}</div></section>
+    <section aria-labelledby="days-h"><h2 class="sr" id="days-h">${spoken}</h2><div class="card days" id="days">${pastRow}${days}</div></section>
     ${foot(S.fresh)}`;
 }

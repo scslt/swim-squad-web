@@ -71,11 +71,11 @@ export function timesView(S, E, big) {
   if (!g.count) {
     h = html`${h}<div class="card"><p class="t">No times in a ${S.course === "LC" ? "50m" : "25m"} pool yet</p><p class="sub">They appear here after ${sw.first || "the swimmer"}’s first race in one.</p></div>`;
   } else {
-    const chosen = g.all.find((r) => r.event === S.event) || L.featuredPB(g.all);
+    const chosen = g.all.find((r) => r.event === S.event) || L.latestPB(E, S.course, g.all);
     h = html`${h}<p class="small" aria-live="off">${g.count} ${g.count === 1 ? "PB" : "PBs"} · ${medals} ${medals === 1 ? "medal" : "medals"}${S.unofficial ? " · including unofficial swims" : ""}</p>
-      ${chosen ? eventCard(E, chosen, S.unofficial) : ""}
-      <section aria-labelledby="pb-h"><h2 class="h" id="pb-h">Personal bests</h2>${grid(g, chosen, big)}
-      ${g.others.length && !big ? html`<div class="card list">${g.others.map((r) => html`<button class="row" data-act="event" data-arg="${r.event}" aria-pressed="${!!chosen && chosen.event === r.event}"><span class="grow t">${r.event}</span><span class="value num">${r.time}</span></button>`)}</div>` : ""}</section>`;
+      <section aria-labelledby="pb-h"><h2 class="sr" id="pb-h">Personal bests</h2>${grid(g, chosen, big)}
+      ${g.others.length && !big ? html`<div class="card list">${g.others.map((r) => html`<button class="row" data-act="event" data-arg="${r.event}" aria-pressed="${!!chosen && chosen.event === r.event}"><span class="grow t">${r.event}</span><span class="value num">${r.time}</span></button>`)}</div>` : ""}</section>
+      ${chosen ? eventCard(E, chosen, S.unofficial) : ""}`;
   }
   h = html`${h}<section aria-labelledby="more-h"><h2 class="h" id="more-h">More</h2><div class="card list">
     <button class="row" data-go="racelog">${icon("list", null, "lead")}<span class="grow t">All races</span>${chev()}</button>
