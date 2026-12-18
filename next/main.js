@@ -187,6 +187,7 @@ function apply(route) {
     render();
     if (tabChanged) scrollTo(0, S.scroll[S.tab] || 0);
   }
+  if (S.focusAfter && !S.panels.length) { const el = $(S.focusAfter); S.focusAfter = null; if (el) el.focus({ preventScroll: true }); }
   if (S.panels.join("|") !== prevPanels.join("|") || (S.panels.length && !sheet().open)) syncSheet(prevPanels);
 }
 Router.listen(apply);
@@ -198,7 +199,8 @@ function goTab(tab) {
     scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" });
     return;
   }
-  go({ tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] });
+  const done = go({ tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] });
+  if (!done) { S.focusAfter = "#page-title"; return; }            // focus the new title once Back has landed
   const h = $("#page-title");
   if (h) h.focus({ preventScroll: true });
 }
@@ -208,12 +210,14 @@ function goTab(tab) {
  * goes Back over that entry; everything else replaces. So Back, or the edge swipe, always lands on home before leaving.
  */
 function go(route) {
+  if (Router.busy()) return false;                                  // a Back is on its way: don't act on the old view
   const isHome = (r) => r.tab === "week" && !r.arg && !(r.panels || []).length;
   const cur = Router.parse();
-  if (isHome(route) && Router.fromHome() && !cur.panels.length) { history.back(); return; }   // popstate applies it
+  if (isHome(route) && Router.fromHome() && !cur.panels.length) { Router.home(); return false; }   // popstate applies it
   if (isHome(cur) && !isHome(route)) Router.push(route, { fromHome: true });
   else Router.replace(route);
   apply(route);
+  return true;
 }
 
 function setWeek(n) {
@@ -411,7 +415,11 @@ async function saveCalendar(events, filename) {
 async function act(name, arg, el) {
   const E = S.E;
   switch (name) {
-    case "week": setWeek(arg === "home" ? 0 : S.week + +arg); break;
+    case "week":
+      if (arg === "home") S.focusAfter = ".weeknav .range";            // the Today button goes away: keep focus nearby
+      setWeek(arg === "home" ? 0 : S.week + +arg);
+      if (arg === "home" && !Router.busy() && S.focusAfter) { const el = $(S.focusAfter); S.focusAfter = null; if (el) el.focus({ preventScroll: true }); }
+      break;
     case "jump": S.afterClose = () => setWeek(+arg); closeAll(); break;
     case "past": S.pastOpen = !S.pastOpen; render(); break;
     case "past-days": S.pastDays = !S.pastDays; render(); break;
@@ -548,11 +556,18 @@ addEventListener("scroll", onScroll, { passive: true });
 addEventListener("online", () => { refreshFresh(); refresh(); });
 addEventListener("offline", () => { refreshFresh(); render(); });
 
+// On race day the card says what's next by the clock: keep it current while the app is open on Week.
+setInterval(() => {
+  if (document.visibilityState !== "visible" || !S.E || S.tab !== "week" || S.week || S.panels.length) return;
+  if (L.raceSoon(S.E, S.nowMin)) render();
+}, 60000);
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { if (S.reloadPending) location.reload(); return; }
   if (S.reg) S.reg.update().catch(() => {});
   if (!S.raw) return;
   if (!FIXED_TODAY && S.E && createEngine(tolerant(S.raw)).todayIso !== S.day) { setData(S.raw); redraw(); }   // a new day
+  else if (S.E) redraw();                                            // the race-day card follows the clock
   if (Date.now() - S.lastCheck > 60000) refresh();
 });
 

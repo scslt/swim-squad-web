@@ -35,8 +35,21 @@ const depth = () => (history.state && history.state.depth) || 0;
 
 /** Replace the current entry (tab switch, week change): no new history. */
 export function replace(route) {
-  history.replaceState({ ...(history.state || {}), depth: depth() }, "", format(route));
+  const state = { ...(history.state || {}), depth: depth() };
+  if (route.tab === "week" && !route.arg && !(route.panels || []).length) delete state.fromHome;   // home itself is never "away"
+  history.replaceState(state, "", format(route));
 }
+
+/** Go Back to home over the entry that left it. A second call before it lands is ignored (a quick double tap). */
+export function home() {
+  if (popping) return;
+  popping = true;
+  clearTimeout(popTimer);
+  popTimer = setTimeout(() => { popping = false; }, 1000);
+  history.back();
+}
+/** A Back we started hasn't landed yet. */
+export const busy = () => popping;
 
 /** True when the current entry was added by leaving home (Week, this week): Back returns there. */
 export const fromHome = () => !!(history.state && history.state.fromHome);

@@ -68,7 +68,7 @@ export function raceCard(E, rs) {
   const nx = rs.next;
   const races = (x) => x.races.map((r) => r.event).join(", ");
   const next = rs.now
-    ? html`<span class="next"><span><b>${races(rs.now)}</b></span></span><span class="then">Next <b class="num">${nx.time}</b> ${nx.title}</span>`
+    ? html`<span class="next"><span><b>${races(rs.now)}</b></span></span>${nx ? html`<span class="then">Next <b class="num">${nx.time}</b> ${nx.title}</span>` : ""}`
     : nx ? html`<span class="next"><b class="num">${nx.time}</b><span>${nx.title}${nx.races.length ? html` · <b>${races(nx)}</b>` : ""}</span></span>`
     : rs.days === 1 ? html`<span class="next"><span>Times not out yet</span></span>` : "";
   return html`<section class="card hero soon" aria-labelledby="soon-h">

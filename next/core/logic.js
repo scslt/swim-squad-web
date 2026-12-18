@@ -147,13 +147,25 @@ export function raceSoon(E, nowMin) {
   const nx = nextRace(E);
   if (!nx || nx.days > 1) return null;
   const plan = meetPlan(E, nx.meet.id);
-  const day = plan && plan.days.find((d) => d.date === nx.date);
-  const steps = day ? day.steps.filter((x) => x.time) : [];
-  const next = nx.days === 0 ? steps.find((x) => minutes(x.time) >= nowMin) || null : steps[0] || null;
-  // In the middle of a racing session: say so, rather than pointing at the finish.
-  const cur = nx.days === 0 ? steps.filter((x) => minutes(x.time) <= nowMin).pop() : null;
-  const now = cur && cur.races.length && next ? cur : null;
-  return { ...nx, next, now, done: nx.days === 0 && steps.length > 0 && !next, bring: plan ? plan.bring.length : 0, venue: plan ? plan.venue : null };
+  const stepsOn = (date) => { const day = plan && plan.days.find((d) => d.date === date); return day ? day.steps.filter((x) => x.time) : []; };
+  const base = { bring: plan ? plan.bring.length : 0, venue: plan ? plan.venue : null };
+  const steps = stepsOn(nx.date);
+  if (nx.days === 1) return { ...nx, ...base, next: steps[0] || null, now: null, done: false };
+  const next = steps.find((x) => minutes(x.time) >= nowMin) || null;
+  // In a racing session (for up to three hours after it starts, when the data has no finish time): say so.
+  const cur = steps.filter((x) => minutes(x.time) <= nowMin).pop();
+  const now = cur && cur.races.length && nowMin - minutes(cur.time) <= 180 ? cur : null;
+  const done = steps.length > 0 && !next && !now;
+  if (done) {
+    // Day one of a multi-day meet is over: show tomorrow's day two instead.
+    const m = nx.meet;
+    const d2 = swimmerDates(m).find((x) => E.days(x) === 1 && !E.absentOn("meet", x, m.id));
+    if (d2) {
+      const s2 = stepsOn(d2);
+      return { ...nx, ...base, date: d2, days: 1, warmUp: warmUp(E, m, d2), races: (m.entries || []).filter((e) => !e.date || e.date === d2).length, next: s2[0] || null, now: null, done: false };
+    }
+  }
+  return { ...nx, ...base, next, now, done };
 }
 
 export function weekLines(E, d) {
@@ -169,7 +181,11 @@ export function weekLines(E, d) {
       const norm = normalSessions(E, d);
       const same = norm.find((r) => clock(r.start) === clock(s.start) && (!r.venue || !s.venue || r.venue === s.venue));
       if (c.type === "extra" || !norm.length) mark = "extra";
-      else if (!same) { mark = "changed"; was = "was " + norm.map((r) => clock(r.start) || r.start).join(", "); }
+      else if (!same) {
+        mark = "changed";
+        const sameTime = norm.find((r) => clock(r.start) === clock(s.start));
+        was = sameTime ? "usually " + shortPlace(E.vshort(E.venue(sameTime.venue))) : "was " + norm.map((r) => clock(r.start) || r.start).join(", ");
+      }
     }
     const title = (c && c.title) || (mark === "extra" ? "Extra training" : "Training");
     put(minutes(clock(s.start)), {
@@ -278,7 +294,8 @@ export function doneTodos(E, ticked = new Set()) {
     if (!ticked.has(key) || d.optional || d.skipped || n < -7 || n > 60) continue;
     const isEntry = /entry|enter/i.test(d.what);
     const what = E.shortWhat(d.what);
-    out.push({ id: "dl-" + key, sort: n, title: isEntry ? "Enter " + d.meet : d.meet === "Club" ? what : d.meet + ": " + what, due: null, urgent: false, tickKey: key, route: d.meetId ? `meet:${d.meetId}` : null });
+    const ev = d.meetId ? null : (E.D.events || []).find((e) => e.kind === "deadline" && e.date === d.date && e.title === d.what);
+    out.push({ id: "dl-" + key, sort: n, title: isEntry ? "Enter " + d.meet : d.meet === "Club" ? what : d.meet + ": " + what, due: null, urgent: false, tickKey: key, route: d.meetId ? `meet:${d.meetId}` : ev ? `event:${ev.id}` : null });
   }
   return out.sort((a, b) => a.sort - b.sort);
 }
@@ -343,7 +360,7 @@ function isPBSwim(E, r) {
 /** One word (or two) for how a past meet went: "2 PBs", "Swam", "Didn't go". */
 export function pastOutcome(E, h) {
   const label = h.outcome[1];
-  if (label !== "Swam") return { tone: "neutral", label: label.replace(/:.*/, "") };
+  if (label !== "Swam") return { tone: "neutral", label: label.replace(/:.*/, "").replace(/'/g, "’") };
   const pbs = (h.res || []).filter((r) => isPBSwim(E, r)).length;
   return pbs ? { tone: "good", label: pbs === 1 ? "1 PB" : `${pbs} PBs` } : { tone: "good", label: "Swam" };
 }
@@ -471,12 +488,14 @@ export function meetPlan(E, id, ticked = new Set()) {
   const past = E.days(lastDate(m)) < 0;
   const absent = !!E.meetAbsence(m);
   const timedEv = new Set(pbRows(E, m.course || "SC", true).map((r) => r.event));
-  const swims = past && !absent ? results.map((r) => ({ event: r.event, time: r.time, isPB: isPBSwim(E, r), place: r.place || null, medal: r.medal || null,
+  const swam = past && !absent && m.status !== "cancelled" && (["entered", "selected", "completed"].includes(m.status) || results.length > 0);
+  const swims = swam ? results.map((r) => ({ event: r.event, time: r.time, isPB: isPBSwim(E, r), place: r.place || null, medal: r.medal || null,
     route: timedEv.has(r.event) ? `stroke:${r.course || m.course || "SC"}:${r.event}` : null })) : [];
   const pbCount = swims.filter((r) => r.isPB).length;
-  const status = past && !absent && m.status !== "cancelled" ? { tone: "good", label: pbCount ? (pbCount === 1 ? "1 PB" : `${pbCount} PBs`) : "Swam" } : statusOf(E, m);
+  const status = swam ? { tone: "good", label: pbCount ? (pbCount === 1 ? "1 PB" : `${pbCount} PBs`) : "Swam" }
+    : past && absent ? { tone: "neutral", label: "Didn’t go" } : statusOf(E, m);
   return { meet: m, id: m.id, name: displayName(m), dates: E.fmtRange(dates), when: inDays(E.days(raceDay(E, m))),
-    status, days, timesTBC: !anyTime, bring, past, absent, swims, resultsNote: m.results_note || null,
+    status, days, timesTBC: !anyTime, bring, past, absent, swam, swims, resultsNote: m.results_note || null,
     todos: todos(E, ticked).filter((t) => t.route === `meet:${m.id}`), venue: E.venue(m.venue) };
 }
 
@@ -714,7 +733,7 @@ export function clubEvent(E, id) {
   const when = e.date_tbc ? e.date_note || "Date to be confirmed" : E.fmt(e.date) + (e.start ? " · " + e.start + (e.end && e.end !== e.start ? "–" + e.end : "") : "");
   return { id, title: e.title, kind: e.kind, when, place: v ? E.vshort(v) : e.venue_text || null, venueId: v ? e.venue : null, detail: e.detail || null,
     link: e.link || null, notGoing: !!E.absentOn("event", e.date, e.id, e.start), deadline: e.kind === "deadline",
-    tickKey: e.kind === "deadline" ? (() => { const d = E.allDeadlines().find((x) => !x.meetId && x.date === e.date && x.what === e.title); return d && !d.done ? tickKey(d) : null; })() : null };
+    tickKey: e.kind === "deadline" ? (() => { const d = E.allDeadlines().find((x) => !x.meetId && x.date === e.date && x.what === e.title); return d && !d.done && E.days(d.date) >= -7 ? tickKey(d) : null; })() : null };
 }
 
 export function venueDetail(E, id) {

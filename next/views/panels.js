@@ -66,7 +66,7 @@ function meetPanel(S, E, id, ticks) {
   const multi = p.days.length > 1;
   let h = ph(p.name, html`${p.dates} · <b>${p.when}</b>`, status(p.status, { pill: true }));
   if (p.todos.length) h = html`${h}<div class="card list">${p.todos.map((t) => todo({ ...t, route: null }))}</div>`;
-  if (p.past && !p.absent) {
+  if (p.swam) {
     h = p.swims.length
       ? html`${h}<section aria-labelledby="res-h"><h3 class="h" id="res-h">How ${sw.first || "he"} did</h3><ul class="card list" role="list">${p.swims.map((r) => {
           const inner = html`<span class="grow"><span class="t">${r.event}</span>${r.place || r.medal ? html`<span class="sub">${[r.medal, r.place && "place " + r.place].filter(Boolean).join(" · ")}</span>` : ""}</span>
@@ -95,7 +95,7 @@ function meetPanel(S, E, id, ticks) {
       if (p.days.length > 1) part = html`${part}<h3 class="h">${d.label}</h3>`;
       part = html`${part}${d.steps.length ? html`<ol class="card steps" role="list">${d.steps.map((x) => step(x, timed, course))}</ol>` : html`<p class="note">Nothing planned for this day yet.</p>`}`;
     }
-    const soonish = p.days.length > 0 && !E.meetAbsence(p.meet) && E.days(p.days[p.days.length - 1].date) >= 0;
+    const soonish = p.days.length > 0 && !E.meetAbsence(p.meet) && ["entered", "selected"].includes(p.meet.status) && E.days(p.days[p.days.length - 1].date) >= 0;
     if (p.venue || (hasUnwell(E) && soonish)) part = html`${part}<div class="card list">${p.venue ? navRow(`venue:${p.meet.venue}`, E.vshort(p.venue), "Pool, parking and directions", "pin") : ""}${soonish ? cantMake(E, `m:${id}`) : ""}</div>`;
   }
   h = html`${h}<div id="part" role="tabpanel" aria-labelledby="tab-${S.part}">${part}</div>`;
@@ -128,7 +128,7 @@ function sessionPanel(E, index) {
   if (s.note) h = html`${h}<p class="note">${s.note}</p>`;
   if (s.next.length) h = html`${h}<section aria-labelledby="nx-h"><h3 class="h" id="nx-h">Next</h3><div class="card list">${s.next.map((n) => html`<div class="row"><span class="grow${n.off ? " sub" : ""}">${n.label}</span>${n.off ? status({ tone: "crit", label: n.reason || "Not going" }) : ""}</div>`)}</div></section>`;
   const nextOn = s.next.find((n) => !n.off);
-  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E, nextOn ? `s:${nextOn.date}T${s.time.slice(0, 5)}` : "")}</div>`;
+  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E, nextOn && L.clock(s.time) ? `s:${nextOn.date}T${L.clock(s.time)}` : "")}</div>`;
   return { title: "Training", body: h, dock: s.venue ? html`<div class="btns">${directions(s.venue.maps)}</div>` : "" };
 }
 
@@ -194,7 +194,7 @@ export function searchResults(S, E) {
 
 function searchPanel(S, E) {
   return { title: "Search", tall: true, body: html`<h2 class="sr" id="sheet-title" tabindex="-1">Search</h2>
-    <div class="search">${icon("search")}<input id="q" type="search" autofocus placeholder="Meets, strokes, days, pools" value="${S.q}" aria-label="Search meets, strokes, days and pools" autocomplete="off" autocorrect="off" enterkeyhint="search"></div>
+    <div class="search">${icon("search")}<input id="q" type="search" placeholder="Meets, strokes, days, pools" value="${S.q}" aria-label="Search meets, strokes, days and pools" autocomplete="off" autocorrect="off" enterkeyhint="search"></div>
     <div id="results">${searchResults(S, E)}</div>` };
 }
 

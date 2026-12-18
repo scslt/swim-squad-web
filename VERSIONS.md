@@ -5,4 +5,4 @@ at its own address. To roll back, copy a `vN/` folder's files over the root's (l
 
 | Where | Version | Built | From commit | Note |
 |---|---|---|---|---|
-| `next/` | 68b0ab40c887 | 2026-12-18 19:29 | 232684c | preview |
+| `next/` | 239a75b8ff9e | 2026-12-18 19:44 | 6cccdc5 | preview |
