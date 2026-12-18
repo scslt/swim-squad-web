@@ -21,12 +21,12 @@ export function top(title, sw, extra = "") {
     <button class="fab me" data-go="swimmer" aria-label="${sw.first || "Swimmer"}, settings and contacts"><span aria-hidden="true">${sw.initial}</span></button></header>`;
 }
 
-const LINE_MARK = { changed: { tone: "warn", label: "Changed" }, cancelled: { tone: "crit", label: "Cancelled" }, notGoing: { tone: "crit", label: "Not going" } };
+const LINE_MARK = { changed: { tone: "warn", label: "Changed" }, extra: { tone: "info", label: "Extra" }, cancelled: { tone: "crit", label: "Cancelled" }, notGoing: { tone: "crit", label: "Not going" } };
 
 /** One thing on a day: time first, then what and where. A 48pt row; tapping opens its panel. */
 export function line(l) {
-  const mark = LINE_MARK[l.mark];
-  const time = l.time ? html`<span class="tm">${l.time}</span>` : l.category === "meet" ? html`<span class="tm tbc">TBC</span>` : html`<span class="tm"></span>`;
+  const mark = l.mark === "changed" && l.was ? { tone: "warn", label: "Changed, " + l.was } : LINE_MARK[l.mark];
+  const time = l.time ? html`<span class="tm">${l.time}${l.end && !l.off ? html`<span class="end"><span class="sr">until </span>${l.end}</span>` : ""}</span>` : l.category === "meet" ? html`<span class="tm tbc">TBC</span>` : html`<span class="tm"></span>`;
   const sub = [l.place ? html`<span>${l.place}</span>` : "", mark ? status(mark) : ""].filter(Boolean);
   return html`<button class="line ${l.category}${l.off ? " off" : ""}" data-go="${l.route}">${time}<span class="ico">${icon(l.category)}</span>
     <span class="body"><span class="t">${l.title}</span>${sub.length ? html`<span class="sub">${sub.length === 2 ? [sub[0], raw(" · "), sub[1]] : sub}</span>` : ""}</span></button>`;
@@ -36,7 +36,7 @@ export function line(l) {
 export function todo(t, ticked = false) {
   const tick = t.tickKey
     ? html`<button class="tick" data-act="tick" data-arg="${t.tickKey}" aria-pressed="${ticked}" aria-label="Done: ${t.title}">${icon(ticked ? "done" : "circle")}</button>`
-    : html`<span class="tick" aria-hidden="true">${icon("circle")}</span>`;
+    : html`<span class="tick wait" aria-hidden="true">${icon(t.wait ? "clock" : "circle")}</span>`;
   const due = t.due ? html`<span class="due${t.urgent ? " urgent" : ""}">${t.urgent ? icon("warn") : ""} ${t.due}</span>` : "";
   const body = html`<span class="grow"><span class="t">${t.title}</span>${due ? html`<span class="sub">${due}</span>` : ""}</span>`;
   return html`<div class="todo">${tick}${t.route ? html`<button class="what" data-go="${t.route}">${body}${chev()}</button>` : html`<span class="what">${body}</span>`}</div>`;
@@ -64,9 +64,12 @@ export const directionsHref = (v) => "https://maps.apple.com/?daddr=" + encodeUR
  */
 export function raceCard(E, rs) {
   const id = rs.meet.id, name = rs.meet.short || rs.meet.name;
-  const eyebrow = rs.days === 1 ? "Tomorrow" : rs.done ? "Today · racing done" : "Race day · today";
+  const eyebrow = rs.days === 1 ? "Tomorrow" : rs.done ? "Today · racing done" : rs.now ? "Racing now" : "Race day · today";
   const nx = rs.next;
-  const next = nx ? html`<span class="next"><b class="num">${nx.time}</b><span>${nx.title}${nx.races.length ? html` · <b>${nx.races.map((r) => r.event).join(", ")}</b>` : ""}</span></span>`
+  const races = (x) => x.races.map((r) => r.event).join(", ");
+  const next = rs.now
+    ? html`<span class="next"><span><b>${races(rs.now)}</b></span></span><span class="then">Next <b class="num">${nx.time}</b> ${nx.title}</span>`
+    : nx ? html`<span class="next"><b class="num">${nx.time}</b><span>${nx.title}${nx.races.length ? html` · <b>${races(nx)}</b>` : ""}</span></span>`
     : rs.days === 1 ? html`<span class="next"><span>Times not out yet</span></span>` : "";
   return html`<section class="card hero soon" aria-labelledby="soon-h">
     <button class="open" data-go="meet:${id}"><span class="count">${icon("meet")}</span><span class="what"><span class="eyebrow">${eyebrow}</span><span class="name" id="soon-h">${name}</span>${next}</span>${chev()}</button>

@@ -17,7 +17,7 @@ export function meetsView(S, E) {
   if (o.next) h = html`${h}${hero(E, o.next, o.nextStatus, true)}`;
   else h = html`${h}<div class="card"><p class="t">No race entered yet</p><p class="sub">When ${sw.first || "the swimmer"} is entered for a meet, it shows here with a countdown.</p></div>`;
   if (o.comingUp.length) {
-    h = html`${h}<section aria-labelledby="up-h"><h2 class="h" id="up-h">Coming up</h2><div class="card list">${o.comingUp.map((m) => meetRow(E, m))}</div></section>`;
+    h = html`${h}<section aria-labelledby="up-h"><h2 class="h" id="up-h">${o.next ? "After that" : "Coming up"}</h2><div class="card list">${o.comingUp.map((m) => meetRow(E, m))}</div></section>`;
   }
   if (o.past.length) {
     h = html`${h}<section aria-labelledby="past-h"><h2 class="sr" id="past-h">Past meets</h2><div class="card list">

@@ -52,6 +52,7 @@ export function inDays(n) {
 /** The big countdown: { number: "13", unit: "days" }, or { number: null, unit: "Today" }. */
 export function countdown(n) {
   if (n === 0) return { number: null, unit: "Today" };
+  if (n === 1) return { number: null, unit: "Tomorrow" };
   return { number: String(Math.abs(n)), unit: Math.abs(n) === 1 ? "day" : "days" };
 }
 /** The meet's name without a trailing year. */
@@ -149,7 +150,10 @@ export function raceSoon(E, nowMin) {
   const day = plan && plan.days.find((d) => d.date === nx.date);
   const steps = day ? day.steps.filter((x) => x.time) : [];
   const next = nx.days === 0 ? steps.find((x) => minutes(x.time) >= nowMin) || null : steps[0] || null;
-  return { ...nx, next, done: nx.days === 0 && steps.length > 0 && !next, bring: plan ? plan.bring.length : 0, venue: plan ? plan.venue : null };
+  // In the middle of a racing session: say so, rather than pointing at the finish.
+  const cur = nx.days === 0 ? steps.filter((x) => minutes(x.time) <= nowMin).pop() : null;
+  const now = cur && cur.races.length && next ? cur : null;
+  return { ...nx, next, now, done: nx.days === 0 && steps.length > 0 && !next, bring: plan ? plan.bring.length : 0, venue: plan ? plan.venue : null };
 }
 
 export function weekLines(E, d) {
@@ -159,10 +163,18 @@ export function weekLines(E, d) {
   const sessions = swimmerSessions(E, d);
   for (const s of sessions) {
     const c = s.changeId ? E.D.training.changes.find((x) => x.id === s.changeId) : null;
-    const title = (c && c.title) || (c && c.type === "extra" ? "Extra training" : "Training");
+    // Only flag a change that changes something for him: a different time or pool ("was 17:30"), or an extra session.
+    let mark = null, was = null;
+    if (c) {
+      const norm = normalSessions(E, d);
+      const same = norm.find((r) => clock(r.start) === clock(s.start) && (!r.venue || !s.venue || r.venue === s.venue));
+      if (c.type === "extra" || !norm.length) mark = "extra";
+      else if (!same) { mark = "changed"; was = "was " + norm.map((r) => clock(r.start) || r.start).join(", "); }
+    }
+    const title = (c && c.title) || (mark === "extra" ? "Extra training" : "Training");
     put(minutes(clock(s.start)), {
-      id: `tr-${d}-${s.start}-${s.venue || ""}`, category: "train", title, time: clock(s.start) || s.start,
-      place: shortPlace(E.vshort(E.venue(s.venue))), mark: c ? "changed" : null,
+      id: `tr-${d}-${s.start}-${s.venue || ""}`, category: "train", title, time: clock(s.start) || s.start, end: clock(s.end) || null,
+      place: shortPlace(E.vshort(E.venue(s.venue))), mark, was,
       route: c ? `change:${c.id}` : `session:${s.regularIndex}`,
     });
   }
@@ -204,6 +216,12 @@ export function weekRange(E, monday) {
   const a = dateParts(E, monday), b = dateParts(E, sun);
   return a.month === b.month ? `${a.day}–${b.day} ${a.monthLong}` : `${a.day} ${a.monthShort} – ${b.day} ${b.monthShort}`;
 }
+/** The same, short: "23–29 Nov", for the week switcher under "This week". */
+export function weekRangeShort(E, monday) {
+  const sun = addDays(E, monday, 6);
+  const a = dateParts(E, monday), b = dateParts(E, sun);
+  return a.month === b.month ? `${a.day}–${b.day} ${a.monthShort}` : `${a.day} ${a.monthShort} – ${b.day} ${b.monthShort}`;
+}
 export function weekTitle(E, monday) {
   const n = E.pd(startOfWeek(E, E.todayIso)).getTime();
   const k = Math.round((E.pd(monday).getTime() - n) / (7 * 86400000));
@@ -241,12 +259,12 @@ export function todos(E, ticked = new Set()) {
   for (const m of E.upcomingMeets()) {
     const first = swimmerDates(m)[0];
     if (m.status === "tbc" && E.days(first) <= 60) {
-      out.push({ id: "sel-" + m.id, sort: E.days(first) + 0.5, title: (m.short || m.name) + ": selected?", due: null, urgent: false, tickKey: null, route: `meet:${m.id}` });
+      out.push({ id: "sel-" + m.id, sort: E.days(first) + 0.5, title: (m.short || m.name) + ": selected?", due: "waiting to hear from the club", wait: true, urgent: false, tickKey: null, route: `meet:${m.id}` });
     }
   }
   for (const m of E.D.meets || []) {
     if (m.status === "completed" && m.results_published !== false && !E.meetAbsence(m) && !E.meetResults(m).length && m.results_note && E.days(lastDate(m)) >= -30) {
-      out.push({ id: "res-" + m.id, sort: 90, title: (m.short || m.name) + ": results", due: null, urgent: false, tickKey: null, route: `meet:${m.id}` });
+      out.push({ id: "res-" + m.id, sort: 90, title: (m.short || m.name) + ": results", due: "not out yet", wait: true, urgent: false, tickKey: null, route: `meet:${m.id}` });
     }
   }
   return out.map((x, i) => ({ x, i })).sort((a, b) => (a.x.sort === b.x.sort ? a.i - b.i : a.x.sort - b.x.sort)).map((y) => y.x);
@@ -289,9 +307,18 @@ export function weekJumps(E) {
     for (let k = 0; k < 7; k++) {
       const d = addDays(E, mon, k);
       for (const l of weekLines(E, d)) {
-        if (l.category === "train" && l.mark !== "cancelled") continue;
-        if (l.category === "meet") hasMeet = true;
-        const name = l.category === "train" ? "No training " + dateParts(E, d).wd : l.title;
+        const wd = dateParts(E, d).wd;
+        let name;
+        if (l.category === "train") {
+          if (l.mark === "cancelled") name = "No training " + wd;
+          else if (l.mark === "extra") name = "Extra training " + wd;
+          else if (l.mark === "changed") name = "Training moved " + wd;
+          else continue;
+        } else {
+          if (l.off) continue;                                        // he's not going: not a highlight
+          if (l.category === "meet") hasMeet = true;
+          name = l.title;
+        }
         if (!names.includes(name)) names.push(name);
       }
     }
@@ -440,8 +467,16 @@ export function meetPlan(E, id, ticked = new Set()) {
   });
 
   const bring = (m.bring || []).length ? m.bring : (E.D.club && E.D.club.default_bring) || [];
+  // After the meet: how he did comes first, and the status uses the same words as the Past meets list.
+  const past = E.days(lastDate(m)) < 0;
+  const absent = !!E.meetAbsence(m);
+  const timedEv = new Set(pbRows(E, m.course || "SC", true).map((r) => r.event));
+  const swims = past && !absent ? results.map((r) => ({ event: r.event, time: r.time, isPB: isPBSwim(E, r), place: r.place || null, medal: r.medal || null,
+    route: timedEv.has(r.event) ? `stroke:${r.course || m.course || "SC"}:${r.event}` : null })) : [];
+  const pbCount = swims.filter((r) => r.isPB).length;
+  const status = past && !absent && m.status !== "cancelled" ? { tone: "good", label: pbCount ? (pbCount === 1 ? "1 PB" : `${pbCount} PBs`) : "Swam" } : statusOf(E, m);
   return { meet: m, id: m.id, name: displayName(m), dates: E.fmtRange(dates), when: inDays(E.days(raceDay(E, m))),
-    status: statusOf(E, m), days, timesTBC: !anyTime, bring,
+    status, days, timesTBC: !anyTime, bring, past, absent, swims, resultsNote: m.results_note || null,
     todos: todos(E, ticked).filter((t) => t.route === `meet:${m.id}`), venue: E.venue(m.venue) };
 }
 
@@ -620,10 +655,41 @@ export function changeDetail(E, id) {
   const dc = E.describeChange(c);
   const tag = dc.noEffect ? { tone: "neutral", label: "No effect" } : dc.tag ? tone(dc.tag) : null;
   const sessions = (c.sessions || []).filter((s) => E.squadMatch(s.squads, c.date) !== false)
-    .map((s) => ({ time: [s.start, s.end].filter(Boolean).join("–"), place: E.vshort(E.venue(s.venue)) || null, note: s.note || null, maybe: E.squadMatch(s.squads, c.date) === "maybe" }));
+    .map((s) => ({ time: [s.start, s.end].filter(Boolean).join("–"), start: clock(s.start), place: E.vshort(E.venue(s.venue)) || null, venueId: E.venue(s.venue) ? s.venue : null, venue: E.venue(s.venue) || null, note: s.note || null, maybe: E.squadMatch(s.squads, c.date) === "maybe" }));
   const was = (c.history || []).map((h) => `${E.fmt(h.date, false)}: ${h.field || "changed"} was ${h.old}`);
-  return { id, title: dc.title, tag, when: c.end_date ? E.fmt(c.date) + " – " + E.fmt(c.end_date) : E.fmt(c.date), why: c.reason || null, note: c.note || null,
+  return { id, title: dc.title, tag, date: c.date, upcoming: E.days(c.end_date || c.date) >= 0, when: c.end_date ? E.fmt(c.date) + " – " + E.fmt(c.end_date) : E.fmt(c.date), why: c.reason || null, note: c.note || null,
     sessions: c.type === "cancelled" ? [] : sessions, was };
+}
+
+/**
+ * Who to tell he can't swim, for one session (`s`, "YYYY-MM-DDTHH:MM") or one meet (`m`, its id), or in general.
+ * Contacts whose note mentions being unwell come first; when those only cover meets, training goes to the coach.
+ */
+export function unwellFor(E, kind, arg) {
+  const contacts = E.D.contacts || [];
+  const unwell = contacts.filter((c) => /unwell/i.test(c.role || ""));
+  const meetOnly = unwell.length > 0 && unwell.every((c) => /at (a|the) meet|meets? only/i.test(c.role || ""));
+  const coaches = contacts.filter((c) => /coach/i.test(c.role || "") && !unwell.includes(c));
+  let label = null, meetId = null, withdraw = [];
+  if (kind === "s" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(arg || "")) {
+    const d = arg.slice(0, 10), t = arg.slice(11);
+    const s = swimmerSessions(E, d).find((x) => clock(x.start) === t);
+    const place = s ? shortPlace(E.vshort(E.venue(s.venue))) : "";
+    label = `training ${E.fmt(d)} ${t}${place ? ", " + place : ""}`;
+  } else if (kind === "m") {
+    const m = (E.D.meets || []).find((x) => x.id === arg);
+    if (m) {
+      meetId = m.id;
+      label = `${m.short || displayName(m)}, ${E.fmtRange(swimmerDates(m))}`;
+      withdraw = E.allDeadlines().filter((d) => d.meetId === m.id && /withdraw/i.test(d.what) && E.days(d.date) >= 0)
+        .map((d) => ({ what: d.what, when: E.fmt(d.date), link: d.link || null }));
+    }
+  }
+  const forMeet = kind === "m";
+  const groups = [];
+  if (meetOnly && coaches.length && !forMeet) groups.push({ title: kind === "s" ? null : "Training", people: coaches });
+  if (!(meetOnly && kind === "s" && coaches.length)) groups.push({ title: meetOnly && coaches.length && !forMeet ? "Meets" : null, people: unwell.length ? unwell : coaches });
+  return { label, meetId, withdraw, groups: groups.filter((g) => g.people.length) };
 }
 
 export function sessionDetail(E, index) {
@@ -647,7 +713,8 @@ export function clubEvent(E, id) {
   const v = E.venue(e.venue);
   const when = e.date_tbc ? e.date_note || "Date to be confirmed" : E.fmt(e.date) + (e.start ? " · " + e.start + (e.end && e.end !== e.start ? "–" + e.end : "") : "");
   return { id, title: e.title, kind: e.kind, when, place: v ? E.vshort(v) : e.venue_text || null, venueId: v ? e.venue : null, detail: e.detail || null,
-    link: e.link || null, notGoing: !!E.absentOn("event", e.date, e.id, e.start), deadline: e.kind === "deadline" };
+    link: e.link || null, notGoing: !!E.absentOn("event", e.date, e.id, e.start), deadline: e.kind === "deadline",
+    tickKey: e.kind === "deadline" ? (() => { const d = E.allDeadlines().find((x) => !x.meetId && x.date === e.date && x.what === e.title); return d && !d.done ? tickKey(d) : null; })() : null };
 }
 
 export function venueDetail(E, id) {
@@ -683,9 +750,11 @@ export function search(E, query) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return [];
   const words = q.split(/\s+/);
+  // Dates as words, so "january", "jan" and "10 jan" find what's on then.
+  const dateWords = (ds) => (ds || []).filter(Boolean).map((d) => { const p = dateParts(E, d); return `${p.day} ${p.monthShort} ${p.monthLong}`; }).join(" ");
   const hit = (fields) => { const hay = fields.filter(Boolean).join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); };
   const out = [];
-  const meets = (E.D.meets || []).filter((m) => hit([m.name, m.short, m.promoter, E.venue(m.venue) && E.venue(m.venue).name, m.venue_text, (m.entries || []).map((e) => e.event).join(" ")]))
+  const meets = (E.D.meets || []).filter((m) => hit([m.name, m.short, m.promoter, E.venue(m.venue) && E.venue(m.venue).name, m.venue_text, (m.entries || []).map((e) => e.event).join(" "), dateWords(m.dates)]))
     .sort((a, b) => { const ua = E.days(lastDate(a)) >= 0, ub = E.days(lastDate(b)) >= 0; return ua !== ub ? (ua ? -1 : 1) : ua ? (a.dates[0] < b.dates[0] ? -1 : 1) : a.dates[0] > b.dates[0] ? -1 : 1; })
     .map((m) => ({ title: m.short || m.name, sub: E.fmtRange(swimmerDates(m)), status: statusOf(E, m), route: `meet:${m.id}` }));
   if (meets.length) out.push({ title: "Meets", rows: meets });
@@ -712,7 +781,7 @@ export function search(E, query) {
   if (venues.length) out.push({ title: "Pools", rows: venues });
   const people = (E.D.contacts || []).filter((c) => hit([c.name, c.role, c.email])).map((c) => ({ title: c.name, sub: c.role || null, route: "contacts" }));
   if (people.length) out.push({ title: "Contacts", rows: people });
-  const evs = (E.D.events || []).filter((e) => E.squadMatch(e.squads, e.date) !== false && hit([e.title, e.detail]))
+  const evs = (E.D.events || []).filter((e) => E.squadMatch(e.squads, e.date) !== false && hit([e.title, e.detail, e.date_tbc ? "" : dateWords([e.date])]))
     .map((e) => ({ title: e.title, sub: e.date_tbc ? e.date_note || "Date TBC" : E.fmt(e.date), route: `event:${e.id}` }));
   if (evs.length) out.push({ title: "Club", rows: evs });
   const ups = [];

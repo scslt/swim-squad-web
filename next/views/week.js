@@ -10,7 +10,7 @@ export function weekView(S, E, ticks) {
   const spoken = (titled ? w.title + ", " : "") + w.range;
   const nav = html`<div class="weeknav" role="group" aria-label="Week">
     <button class="fab" data-act="week" data-arg="-1" aria-label="Previous week">${icon("back")}</button>
-    <button class="range" data-go="weeks"><span class="grow">${titled ? html`${w.title} <span class="sub">${w.range}</span>` : w.range}</span>${icon("down")}<span class="sr">. ${spoken}. Jump to a week</span></button>
+    <button class="range" data-go="weeks"><span class="grow">${titled ? html`${w.title} <span class="sub">${L.weekRangeShort(E, w.monday)}</span>` : w.range}</span>${icon("down")}<span class="sr">. ${spoken}. Jump to a week</span></button>
     <button class="fab" data-act="week" data-arg="1" aria-label="Next week">${icon("next")}</button>
     ${w.isThisWeek ? "" : html`<button class="fab today" data-act="week" data-arg="home">Today</button>`}</div>`;
 

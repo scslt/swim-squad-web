@@ -66,6 +66,15 @@ function meetPanel(S, E, id, ticks) {
   const multi = p.days.length > 1;
   let h = ph(p.name, html`${p.dates} · <b>${p.when}</b>`, status(p.status, { pill: true }));
   if (p.todos.length) h = html`${h}<div class="card list">${p.todos.map((t) => todo({ ...t, route: null }))}</div>`;
+  if (p.past && !p.absent) {
+    h = p.swims.length
+      ? html`${h}<section aria-labelledby="res-h"><h3 class="h" id="res-h">How ${sw.first || "he"} did</h3><ul class="card list" role="list">${p.swims.map((r) => {
+          const inner = html`<span class="grow"><span class="t">${r.event}</span>${r.place || r.medal ? html`<span class="sub">${[r.medal, r.place && "place " + r.place].filter(Boolean).join(" · ")}</span>` : ""}</span>
+            ${r.isPB ? status({ tone: "good", label: "PB" }) : ""}<span class="value num">${r.time}</span>`;
+          return html`<li>${r.route ? html`<button class="row" data-go="${r.route}">${inner}${chev()}</button>` : html`<div class="row">${inner}</div>`}</li>`;
+        })}</ul></section>`
+      : html`${h}<div class="banner info">${icon("clock")}<span>${p.resultsNote || "Results not in yet. They’ll appear here when the club sends them."}</span></div>`;
+  }
   h = html`${h}<div class="seg" role="tablist" aria-label="Meet">
     ${[["day", multi ? "The days" : "The day"], ["bring", "Bring"], ["details", "Details"]].map(([k, label]) =>
       html`<button role="tab" id="tab-${k}" aria-controls="part" aria-selected="${S.part === k}" data-act="part" data-arg="${k}">${label}</button>`)}</div>`;
@@ -87,10 +96,10 @@ function meetPanel(S, E, id, ticks) {
       part = html`${part}${d.steps.length ? html`<ol class="card steps" role="list">${d.steps.map((x) => step(x, timed, course))}</ol>` : html`<p class="note">Nothing planned for this day yet.</p>`}`;
     }
     const soonish = p.days.length > 0 && !E.meetAbsence(p.meet) && E.days(p.days[p.days.length - 1].date) >= 0;
-    if (p.venue || (hasUnwell(E) && soonish)) part = html`${part}<div class="card list">${p.venue ? navRow(`venue:${p.meet.venue}`, E.vshort(p.venue), "Pool, parking and directions", "pin") : ""}${soonish ? cantMake(E) : ""}</div>`;
+    if (p.venue || (hasUnwell(E) && soonish)) part = html`${part}<div class="card list">${p.venue ? navRow(`venue:${p.meet.venue}`, E.vshort(p.venue), "Pool, parking and directions", "pin") : ""}${soonish ? cantMake(E, `m:${id}`) : ""}</div>`;
   }
   h = html`${h}<div id="part" role="tabpanel" aria-labelledby="tab-${S.part}">${part}</div>`;
-  const dock = html`<div class="btns">${p.venue ? directions(p.venue) : ""}
+  const dock = p.past ? html`<div class="btns"><button class="btn quiet" data-act="share" data-arg="${id}">${icon("share")}Share</button></div>` : html`<div class="btns">${p.venue ? directions(p.venue) : ""}
     <button class="btn${p.venue ? " quiet icon" : ""}" data-act="cal-meet" data-arg="${id}" aria-label="Add to Calendar">${icon("cal")}${p.venue ? "" : "Add to Calendar"}</button>
     <button class="btn quiet icon" data-act="share" data-arg="${id}" aria-label="Share the meet details">${icon("share")}</button></div>`;
   return { title: p.meet.short || p.name, body: h, dock, tall: true };
@@ -105,8 +114,11 @@ function changePanel(E, id) {
   if (c.sessions.length) h = html`${h}<div class="card list">${c.sessions.map((s) => html`<div class="row"><span class="value num">${s.time}</span><span class="grow"><span>${s.place || ""}</span>${s.note ? html`<span class="sub">${s.note}</span>` : ""}</span>${s.maybe ? status({ tone: "warn", label: "Maybe" }) : ""}</div>`)}</div>`;
   const info = [c.why && ["Why", c.why], c.note && ["Note", c.note]].filter(Boolean);
   if (info.length) h = html`${h}<div class="card list">${info.map(([k, v]) => html`<div class="row fact"><span class="grow"><span class="k">${k}</span>${v}</span></div>`)}</div>`;
+  const s0 = c.sessions.find((x) => x.venueId) || c.sessions[0];
+  const rows = [s0 && s0.venueId ? navRow(`venue:${s0.venueId}`, s0.place, "Pool details", "pin") : "", c.upcoming && s0 && s0.start ? cantMake(E, `s:${c.date}T${s0.start}`) : ""].filter(Boolean);
+  if (rows.length) h = html`${h}<div class="card list">${rows}</div>`;
   if (c.was.length) h = html`${h}<div class="card list"><details><summary>Earlier versions${chev()}</summary><div class="inner"><ul>${c.was.map((x) => html`<li>${x}</li>`)}</ul></div></details></div>`;
-  return { title: "Training change", body: h };
+  return { title: "Training change", body: h, dock: s0 && s0.venue ? html`<div class="btns">${directions(s0.venue)}</div>` : "" };
 }
 
 function sessionPanel(E, index) {
@@ -115,17 +127,21 @@ function sessionPanel(E, index) {
   let h = ph(s.title, html`Every ${s.day} · <b class="num">${s.time}</b>${s.venue ? " · " + s.venue.name : ""}`);
   if (s.note) h = html`${h}<p class="note">${s.note}</p>`;
   if (s.next.length) h = html`${h}<section aria-labelledby="nx-h"><h3 class="h" id="nx-h">Next</h3><div class="card list">${s.next.map((n) => html`<div class="row"><span class="grow${n.off ? " sub" : ""}">${n.label}</span>${n.off ? status({ tone: "crit", label: n.reason || "Not going" }) : ""}</div>`)}</div></section>`;
-  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E)}</div>`;
+  const nextOn = s.next.find((n) => !n.off);
+  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E, nextOn ? `s:${nextOn.date}T${s.time.slice(0, 5)}` : "")}</div>`;
   return { title: "Training", body: h, dock: s.venue ? html`<div class="btns">${directions(s.venue.maps)}</div>` : "" };
 }
 
-function clubEventPanel(E, id) {
+function clubEventPanel(E, id, ticks) {
   const e = L.clubEvent(E, id);
   if (!e) return gone("Club");
   let h = ph(e.title, e.when, e.notGoing ? status({ tone: "crit", label: "Not going" }, { pill: true }) : "");
   if (e.detail) h = html`${h}<div class="card"><p>${e.detail}</p></div>`;
   if (e.place) h = html`${h}<div class="card list">${e.venueId ? navRow(`venue:${e.venueId}`, e.place, "Pool details", "pin") : html`<div class="row">${icon("pin", null, "lead")}<span class="grow">${e.place}</span></div>`}</div>`;
-  const dock = safeUrl(e.link) ? html`<div class="btns"><a class="btn" href="${safeUrl(e.link)}" target="_blank" rel="noopener">${icon("link")}${e.deadline ? "Open the form" : "Open link"}</a></div>` : "";
+  const done = e.tickKey && ticks && ticks.has(e.tickKey);
+  const link = safeUrl(e.link) ? html`<a class="btn${e.tickKey ? " quiet" : ""}" href="${safeUrl(e.link)}" target="_blank" rel="noopener">${icon("link")}${e.deadline ? "Open the form" : "Open link"}</a>` : "";
+  const tick = e.tickKey ? html`<button class="btn${done ? " quiet" : ""}" data-act="tick" data-arg="${e.tickKey}" aria-pressed="${!!done}">${icon(done ? "done" : "circle")}${done ? "Done · undo" : "Mark done"}</button>` : "";
+  const dock = link || tick ? html`<div class="btns">${tick}${link}</div>` : "";
   return { title: e.title, body: h, dock };
 }
 
@@ -203,23 +219,39 @@ function swimmerPanel(S, E) {
   h = html`${h}<section aria-labelledby="set-h"><h3 class="h" id="set-h">Settings</h3><div class="card list">
     ${navRow("data", "Data", [...new Set([srcLabel(src), S.fresh.text].filter(Boolean))].join(" · "), "cloud")}
     <button class="row" data-act="cal-all">${icon("cal", null, "lead")}<span class="grow"><span class="t">Add the next 12 weeks to Calendar</span><span class="sub">Meets, deadlines and club events</span></span></button>
-    ${navRow("documents", "Club documents", `${(E.D.documents || []).length} listed`, "doc")}</div></section>`;
+    ${navRow("documents", "Sources", `${(E.D.documents || []).length} club emails and documents`, "doc")}</div></section>`;
   if (S.isIOS && !S.standalone) h = html`${h}<div class="banner info">${icon("share")}<span><b>Add it to your Home Screen.</b> In Safari, tap Share, then Add to Home Screen. It then opens like an app and works offline.</span></div>`;
   h = html`${h}<p class="foot">Version ${S.built || "–"}</p>`;
   return { title: sw.first || "Swimmer", body: h, tall: true };
 }
 
-const hasUnwell = (E) => (E.D.contacts || []).some((c) => /unwell/i.test(c.role || ""));
-/** "Can't make it?": the one route to who to tell, from the places a parent finds out he's ill. */
-const cantMake = (E) => (hasUnwell(E) ? navRow("unwell", "Can’t make it?", "Who to tell", "heart") : "");
+const hasUnwell = (E) => (E.D.contacts || []).some((c) => /unwell|coach/i.test(c.role || ""));
+/** "Can't make it?": the one route to who to tell, from the places a parent finds out he's ill. `ctx` names the session or meet. */
+const cantMake = (E, ctx = "") => (hasUnwell(E) ? navRow(ctx ? "unwell:" + ctx : "unwell", "Can’t make it?", "Who to tell", "heart") : "");
 
-function contactsPanel(E, onlyUnwell) {
+function person(c, mail) {
+  const tel = c.phone ? c.phone.replace(/[^\d+]/g, "") : "";
+  return html`<div class="row"><span class="grow"><span class="t">${c.name}</span>${c.role ? html`<span class="sub">${c.role}</span>` : ""}</span>
+    ${tel ? html`<a class="fab" href="tel:${tel}" aria-label="Call ${c.name}">${icon("phone")}</a>` : ""}
+    ${c.email ? html`<a class="fab" href="mailto:${c.email}${mail || ""}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`;
+}
+
+function contactsPanel(E) {
+  return { title: "Contacts", body: html`${ph("Contacts")}<div class="card list">${(E.D.contacts || []).map((c) => person(c))}</div>` };
+}
+
+function unwellPanel(E, kind, arg) {
   const who = L.swimmer(E).first || "the swimmer";
-  const list = (E.D.contacts || []).filter((c) => !onlyUnwell || /unwell/i.test(c.role || ""));
-  const title = onlyUnwell ? "If unwell" : "Contacts";
-  return { title, body: html`${ph(title, onlyUnwell ? `Tell them before the session if ${who} can’t swim.` : "")}<div class="card list">${list.map((c) => html`<div class="row"><span class="grow"><span class="t">${c.name}</span>${c.role ? html`<span class="sub">${c.role}</span>` : ""}</span>
-    ${c.phone ? html`<a class="fab" href="tel:${c.phone.replace(/\s+/g, "")}" aria-label="Call ${c.name}">${icon("phone")}</a>` : ""}
-    ${c.email ? html`<a class="fab" href="mailto:${c.email}${onlyUnwell ? "?subject=" + encodeURIComponent(`${who} can’t swim`) : ""}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`)}</div>` };
+  const u = L.unwellFor(E, kind, arg);
+  const what = u.label || "the session";
+  const mail = "?subject=" + encodeURIComponent(`${who} can’t swim: ${what}`) + "&body=" + encodeURIComponent(`Hello,\n\n${who} is unwell and can’t swim at ${what}.\n\nThanks`);
+  let h = ph("If unwell", u.label ? html`Tell them before it starts: <b>${u.label}</b>` : `Tell them before the session if ${who} can’t swim.`);
+  if (u.withdraw.length) h = html`${h}<div class="card list">${u.withdraw.map((w) => w.link && safeUrl(w.link)
+    ? html`<a class="row" href="${safeUrl(w.link)}" target="_blank" rel="noopener">${icon("warn", null, "lead")}<span class="grow"><span class="t">${w.what}</span><span class="sub">by ${w.when}</span></span>${icon("link", null, "chev")}</a>`
+    : html`<div class="row">${icon("warn", null, "lead")}<span class="grow"><span class="t">${w.what}</span><span class="sub">by ${w.when}</span></span></div>`)}</div>`;
+  for (const g of u.groups) h = html`${h}${g.title ? html`<h3 class="h">${g.title}</h3>` : ""}<div class="card list">${g.people.map((c) => person(c, mail))}</div>`;
+  if (!u.groups.length) h = html`${h}<p class="note">No contacts in the data.</p>`;
+  return { title: "If unwell", body: h };
 }
 
 function poolsPanel(E) {
@@ -234,7 +266,7 @@ function updatesPanel(E) {
 
 function documentsPanel(E) {
   const docs = (E.D.documents || []).slice().sort((a, b) => ((a.doc_date || "") < (b.doc_date || "") ? 1 : -1));
-  return { title: "Documents", body: html`${ph("Club documents", "What the data was taken from")}<div class="card list">${docs.map((d) => html`<div class="row">${icon("doc", null, "lead")}<span class="grow"><span class="t">${d.title}</span>${d.doc_date ? html`<span class="sub">${E.fmt(d.doc_date)}</span>` : ""}</span></div>`)}</div>` };
+  return { title: "Sources", body: html`${ph("Sources", "The club emails and documents this information came from. For reference: the files themselves aren’t in the app.")}<ul class="card list plain" role="list">${docs.map((d) => html`<li class="row"><span class="grow"><span>${d.title}</span>${d.doc_date ? html`<span class="sub">${E.fmt(d.doc_date)}</span>` : ""}</span></li>`)}</ul>` };
 }
 
 // ---------- times ----------
@@ -292,6 +324,13 @@ export function dataForm(S, level = 3) {
   const h = level === 2 ? "h2" : "h3";
   return html`<section class="card" aria-labelledby="gh-h"><${raw(h)} class="t" id="gh-h">From a private GitHub repository</${raw(h)}><p class="sub">Updates by itself. Needs a read-only token for that one repository.</p>
     <form data-form="github" class="stack" novalidate>
+      <details class="help"><summary>What’s a token, and how do I get one?${chev()}</summary><div class="inner">
+        <p>A token is a password that can only <b>read</b> the one repository with the data. A setup code comes from whoever set the data up for you, and fills everything in at once.</p>
+        <ol><li>On github.com: your picture › <b>Settings</b> › <b>Developer settings</b> › <b>Personal access tokens</b> › <b>Fine-grained tokens</b> › <b>Generate new token</b>.</li>
+          <li><b>Repository access</b>: only the data repository.</li>
+          <li><b>Permissions</b>: <b>Contents</b>, <b>Read-only</b>. Nothing else.</li>
+          <li>Pick the longest expiry, generate, and copy it with GitHub’s copy button.</li>
+          <li>Paste it here. Never paste it into a chat or an email.</li></ol></div></details>
       <label class="field">Token or setup code<input type="text" name="token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="github_pat_…" aria-describedby="gh-err"></label>
       <details${needRepo ? raw(" open") : ""}><summary>Repository and file${chev()}</summary><div class="inner stack">
         <label class="field">Repository<input type="text" name="repo" value="${gh.repo || S.defaultRepo}" placeholder="owner/swim-squad-data" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
@@ -324,7 +363,7 @@ function dataPanel(S) {
 // ---------- routing ----------
 
 export const TITLES = { search: "Search", swimmer: "Swimmer", contacts: "Contacts", unwell: "If unwell", pools: "Pools", updates: "What changed",
-  documents: "Documents", season: "Season", racelog: "All races", medals: "Medals", qualifying: "Qualifying", data: "Data", weeks: "Weeks", todos: "To do" };
+  documents: "Sources", season: "Season", racelog: "All races", medals: "Medals", qualifying: "Qualifying", data: "Data", weeks: "Weeks", todos: "To do" };
 
 export function panel(S, E, route, ticks) {
   const [kind, a, ...rest] = route.split(":");
@@ -334,7 +373,7 @@ export function panel(S, E, route, ticks) {
     case "meet": return meetPanel(S, E, a, ticks);
     case "change": return changePanel(E, a);
     case "session": return sessionPanel(E, +a);
-    case "event": return clubEventPanel(E, a);
+    case "event": return clubEventPanel(E, a, ticks);
     case "venue": return venuePanel(E, a);
     case "day": return dayPanel(E, a);
     case "stroke": return strokePanel(S, E, a, b);
@@ -342,8 +381,8 @@ export function panel(S, E, route, ticks) {
     case "todos": return todosPanel(E, ticks);
     case "search": return searchPanel(S, E);
     case "swimmer": return swimmerPanel(S, E);
-    case "contacts": return contactsPanel(E, false);
-    case "unwell": return contactsPanel(E, true);
+    case "contacts": return contactsPanel(E);
+    case "unwell": return unwellPanel(E, a, b);
     case "pools": return poolsPanel(E);
     case "updates": return updatesPanel(E);
     case "documents": return documentsPanel(E);

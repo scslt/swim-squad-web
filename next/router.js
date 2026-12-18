@@ -3,7 +3,8 @@
 //
 //   #/<tab>[/<arg>][!<panel>]*     tab: week | meets | times;  arg: week offset or "SC/50 Back";  panels: routes like meet:<id>
 //
-// Tab and week changes replace the current entry (they aren't "places" to go back to); opening a panel adds one.
+// Opening a panel adds an entry. Tab and week changes replace the current one, except the first move away from home
+// (Week, this week): that adds one, so Back comes home before it leaves the app, as in a native app.
 
 const TABS = ["week", "meets", "times"];
 
@@ -34,12 +35,15 @@ const depth = () => (history.state && history.state.depth) || 0;
 
 /** Replace the current entry (tab switch, week change): no new history. */
 export function replace(route) {
-  history.replaceState({ depth: depth() }, "", format(route));
+  history.replaceState({ ...(history.state || {}), depth: depth() }, "", format(route));
 }
 
+/** True when the current entry was added by leaving home (Week, this week): Back returns there. */
+export const fromHome = () => !!(history.state && history.state.fromHome);
+
 /** Open a panel on top of the current route (adds a history entry, so Back closes it). */
-export function push(route) {
-  history.pushState({ depth: depth() + 1 }, "", format(route));
+export function push(route, extra = {}) {
+  history.pushState({ depth: depth() + 1, ...extra }, "", format(route));
 }
 
 /**

@@ -72,7 +72,7 @@ export function timesView(S, E, big) {
     h = html`${h}<div class="card"><p class="t">No times in a ${S.course === "LC" ? "50m" : "25m"} pool yet</p><p class="sub">They appear here after ${sw.first || "the swimmer"}’s first race in one.</p></div>`;
   } else {
     const chosen = g.all.find((r) => r.event === S.event) || L.latestPB(E, S.course, g.all);
-    h = html`${h}<p class="small" aria-live="off">${g.count} ${g.count === 1 ? "PB" : "PBs"} · ${medals} ${medals === 1 ? "medal" : "medals"}${S.unofficial ? " · including unofficial swims" : ""}</p>
+    h = html`${h}<p class="small" aria-live="off">${g.count} ${g.count === 1 ? "PB" : "PBs"} · ${medals} ${medals === 1 ? "medal" : "medals"}${S.unofficial ? " · including unofficial swims" : ""}${g.rows.flat().some((c) => c.pb && c.pb.medal) ? html`<span class="legend"> · <span class="medal gold" aria-hidden="true"></span> dot = a medal with that time</span>` : ""}</p>
       <section aria-labelledby="pb-h"><h2 class="sr" id="pb-h">Personal bests</h2>${grid(g, chosen, big)}
       ${g.others.length && !big ? html`<div class="card list">${g.others.map((r) => html`<button class="row" data-act="event" data-arg="${r.event}" aria-pressed="${!!chosen && chosen.event === r.event}"><span class="grow t">${r.event}</span><span class="value num">${r.time}</span></button>`)}</div>` : ""}</section>
       ${chosen ? eventCard(E, chosen, S.unofficial) : ""}`;

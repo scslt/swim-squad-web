@@ -198,18 +198,26 @@ function goTab(tab) {
     scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" });
     return;
   }
-  const route = { tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] };
-  Router.replace(route);
-  apply(route);
+  go({ tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] });
   const h = $("#page-title");
   if (h) h.focus({ preventScroll: true });
 }
 
-function setWeek(n, push = false) {
-  const route = { tab: "week", arg: n ? String(n) : "", panels: S.panels };
-  // A jump away from this week adds one history entry, so Back (or the swipe) comes home; stepping week by week doesn't.
-  if (push) Router.push(route); else Router.replace(route);
+/**
+ * Change view (tab or week) without a panel. Leaving home (Week, this week) adds one history entry; coming back to it
+ * goes Back over that entry; everything else replaces. So Back, or the edge swipe, always lands on home before leaving.
+ */
+function go(route) {
+  const isHome = (r) => r.tab === "week" && !r.arg && !(r.panels || []).length;
+  const cur = Router.parse();
+  if (isHome(route) && Router.fromHome() && !cur.panels.length) { history.back(); return; }   // popstate applies it
+  if (isHome(cur) && !isHome(route)) Router.push(route, { fromHome: true });
+  else Router.replace(route);
   apply(route);
+}
+
+function setWeek(n) {
+  go({ tab: "week", arg: n ? String(n) : "", panels: S.panels });
   announce(L.week(S.E, L.addDays(S.E, S.E.todayIso, n * 7)).title === "This week" ? "This week" : "Week of " + L.weekRange(S.E, L.startOfWeek(S.E, L.addDays(S.E, S.E.todayIso, n * 7))));
 }
 
@@ -404,7 +412,7 @@ async function act(name, arg, el) {
   const E = S.E;
   switch (name) {
     case "week": setWeek(arg === "home" ? 0 : S.week + +arg); break;
-    case "jump": { const from = S.week; S.afterClose = () => setWeek(+arg, from === 0 && +arg !== 0); closeAll(); break; }
+    case "jump": S.afterClose = () => setWeek(+arg); closeAll(); break;
     case "past": S.pastOpen = !S.pastOpen; render(); break;
     case "past-days": S.pastDays = !S.pastDays; render(); break;
     case "meet-bring": open("meet:" + arg); S.part = "bring"; renderSheet(); break;
