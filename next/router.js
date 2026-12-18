@@ -1,0 +1,52 @@
+// Where the app is, kept in the address (#/meets!meet%3Apeter-bull-2026) so the Back button and the iOS edge swipe
+// close panels one at a time, and a reload or a link lands in the same place.
+//
+//   #/<tab>[/<arg>][!<panel>]*     tab: week | meets | times;  arg: week offset or "SC/50 Back";  panels: routes like meet:<id>
+//
+// Tab and week changes replace the current entry (they aren't "places" to go back to); opening a panel adds one.
+
+const TABS = ["week", "meets", "times"];
+
+export function parse(hash = location.hash) {
+  const h = hash.replace(/^#\/?/, "");
+  const [main, ...panels] = h.split("!");
+  const [tab, ...args] = (main || "").split("/").map(decodeURIComponent);
+  return { tab: TABS.includes(tab) ? tab : "week", arg: args.join("/") || "", panels: panels.filter(Boolean).map(decodeURIComponent) };
+}
+
+export function format({ tab, arg = "", panels = [] }) {
+  const a = arg ? "/" + String(arg).split("/").map(encodeURIComponent).join("/") : "";
+  return "#/" + tab + a + panels.map((p) => "!" + encodeURIComponent(p)).join("");
+}
+
+let listener = null;
+/** Calls `fn(route)` whenever the route changes through Back/Forward. */
+export function listen(fn) {
+  listener = fn;
+  addEventListener("popstate", () => fn(parse()));
+}
+
+const depth = () => (history.state && history.state.depth) || 0;
+
+/** Replace the current entry (tab switch, week change): no new history. */
+export function replace(route) {
+  history.replaceState({ depth: depth() }, "", format(route));
+}
+
+/** Open a panel on top of the current route (adds a history entry, so Back closes it). */
+export function push(route) {
+  history.pushState({ depth: depth() + 1 }, "", format(route));
+}
+
+/**
+ * Close `n` panels. Uses Back when those panels were opened in this session (so the history stays tidy);
+ * otherwise (arrived by a link) replaces the entry.
+ */
+export function pop(current, n = current.panels.length) {
+  n = Math.min(n, current.panels.length);
+  if (!n) return;
+  if (depth() >= n) { history.go(-n); return; }
+  const next = { ...current, panels: current.panels.slice(0, current.panels.length - n) };
+  history.replaceState({ depth: 0 }, "", format(next));
+  if (listener) listener(next);
+}

@@ -1,0 +1,575 @@
+// Swim Squad web app: three tabs (Week, Meets, Times) and one panel that slides up over them.
+//
+// Where you are lives in the address (router.js), so the Back button and the iOS edge swipe close a panel, step back
+// inside it, or do nothing else: tabs and weeks replace the address rather than adding to it, and opening something
+// that's already open goes back to it instead of stacking a copy. The logic (core/) never touches the page.
+import * as L from "./core/logic.js";
+import * as Cal from "./core/ics.js";
+import { createEngine } from "./core/engine-host.js";
+import { tolerant } from "./core/contract.js";
+import * as Data from "./data.js";
+import * as Router from "./router.js";
+import { html, icon, $, sheet, showSheet, hideSheet, announce, tap } from "./ui.js";
+import { freshness } from "./views/common.js";
+import { weekView } from "./views/week.js";
+import { meetsView } from "./views/meets.js";
+import { timesView } from "./views/times.js";
+import { panel, searchResults, TITLES } from "./views/panels.js";
+import { setupView } from "./views/setup.js";
+
+const params = new URLSearchParams(location.search);
+const FIXED_TODAY = /^\d{4}-\d{2}-\d{2}$/.test(params.get("today") || "") ? params.get("today") : null;
+const TAB_NAMES = { week: "Week", meets: "Meets", times: "Times" };
+const prefs = Data.prefs();
+
+const S = {
+  raw: null, E: null, meta: {}, source: null, error: null, built: null, demoAvailable: false,
+  tab: null, week: 0, panels: [], part: "day", q: "",
+  course: prefs.course, unofficial: prefs.unofficial, event: null, pastOpen: false,
+  scroll: {}, titles: {}, opener: null, busy: false, setupError: null, lastCheck: 0, lastError: null, afterClose: null,
+  fresh: { text: "", stale: false }, reloadPending: false, startedAt: Date.now(),
+  isIOS: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+  standalone: matchMedia("(display-mode: standalone)").matches || navigator.standalone === true,
+  defaultRepo: "",
+};
+{ const m = location.hostname.match(/^([\w-]+)\.github\.io$/); S.defaultRepo = m ? m[1] + "/swim-squad-data" : ""; }
+
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const bigText = () => parseFloat(getComputedStyle(document.documentElement).fontSize) >= 22;
+const current = () => ({ tab: S.tab, arg: S.tab === "week" && S.week ? String(S.week) : "", panels: S.panels });
+
+// ---------- rendering ----------
+
+function refreshFresh() {
+  S.fresh = freshness(S.raw, S.meta, S.source, { offline: !navigator.onLine, failed: S.lastError });
+  S.expiry = Data.expiryWarning(S.source && S.source.expires, Date.now());
+}
+
+function render() {
+  refreshFresh();
+  const view = $("#view"), tabbar = $("#tabbar");
+  const focusKey = keyOf(document.activeElement);
+  if (!S.E) {
+    view.innerHTML = String(setupView(S));
+    tabbar.hidden = true;
+    document.title = "Swim Squad";
+    $(".topbar span").textContent = "Swim Squad";
+    onScroll();
+    return;
+  }
+  tabbar.hidden = false;
+  let out;
+  try {
+    out = S.tab === "meets" ? meetsView(S, S.E) : S.tab === "times" ? timesView(S, S.E, bigText()) : weekView(S, S.E, Data.ticks());
+  } catch (e) {
+    console.error(e);
+    out = html`<div class="card"><p class="t">Something in the data couldn’t be shown</p><p class="sub">${e.message}</p></div>`;
+  }
+  view.innerHTML = `<main id="main">${out}</main>`;
+  for (const a of tabbar.querySelectorAll("a")) {
+    if (a.dataset.tab === S.tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  if (!S.panels.length) document.title = TAB_NAMES[S.tab] + " · Swim Squad";
+  $(".topbar span").textContent = TAB_NAMES[S.tab];
+  onScroll();
+  refocus(focusKey, view);
+  bindWeekSwipe();
+}
+
+/** A key that finds "the same control" after a re-render, so focus isn't lost when the screen is redrawn. */
+function keyOf(el) {
+  if (!el || el === document.body) return null;
+  const t = el.closest && el.closest("[data-act], [data-go], [data-tab]");
+  if (!t) return null;
+  return t.dataset.act ? `[data-act="${CSS.escape(t.dataset.act)}"]${t.dataset.arg != null ? `[data-arg="${CSS.escape(t.dataset.arg)}"]` : ""}`
+    : t.dataset.go ? `[data-go="${CSS.escape(t.dataset.go)}"]` : null;
+}
+function refocus(key, root) {
+  if (!key) return;
+  const el = root.querySelector(key);
+  if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+}
+
+// ---------- the panel ----------
+
+function titleOf(route) {
+  if (S.titles[route]) return S.titles[route];
+  const kind = route.split(":")[0];
+  if (TITLES[kind]) return TITLES[kind];
+  try { return (S.titles[route] = panel(S, S.E, route, Data.ticks()).title); } catch { return "Back"; }
+}
+
+function renderSheet(prevPanels = S.panels) {
+  const d = sheet();
+  const top = S.panels[S.panels.length - 1];
+  const sameTop = prevPanels[prevPanels.length - 1] === top && d.open;
+  const body = $(".body", d);
+  const keepScroll = sameTop && body ? body.scrollTop : 0;
+  const focusKey = sameTop ? keyOf(document.activeElement) : null;
+  let p;
+  try { p = panel(S, S.E, top, Data.ticks()); }
+  catch (e) { console.error(e); p = { title: "", body: html`<h2 class="ptitle" id="sheet-title" tabindex="-1">Couldn’t show this</h2><p class="note">${e.message}</p>` }; }
+  S.titles[top] = p.title;
+  const prev = S.panels.length > 1 ? S.panels[S.panels.length - 2] : null;
+  d.classList.toggle("tall", !!p.tall);
+  d.innerHTML = String(html`<div class="bar"><span class="grab" aria-hidden="true"></span>
+      ${prev ? html`<button class="bt" data-act="back" aria-label="Back to ${titleOf(prev)}">${icon("back")}<span class="crumb" aria-hidden="true">${titleOf(prev)}</span></button>` : ""}
+      <button class="bt x" data-act="close" aria-label="Close">${icon("close")}</button></div>
+    <div class="body" tabindex="0">${p.body}</div>${p.dock ? html`<div class="dock">${p.dock}</div>` : ""}`);
+  document.title = (p.title || "Swim Squad") + " · Swim Squad";
+  if (sameTop) {
+    $(".body", d).scrollTop = keepScroll;
+    refocus(focusKey, d);
+  }
+  return sameTop;
+}
+
+function syncSheet(prevPanels) {
+  const d = sheet();
+  if (!S.panels.length) {
+    if (d.open) {
+      hideSheet().then(() => {
+        document.body.classList.remove("locked");
+        const back = S.opener && document.contains(S.opener) ? S.opener : $("#page-title");
+        if (back) back.focus({ preventScroll: true });
+        S.opener = null;
+      });
+    }
+    if (S.E) document.title = TAB_NAMES[S.tab] + " · Swim Squad";
+    if (S.afterClose) { const f = S.afterClose; S.afterClose = null; f(); }
+    return;
+  }
+  const same = renderSheet(prevPanels);
+  if (!d.open) { showSheet(); document.body.classList.add("locked"); }
+  if (!same) {
+    const q = $("#q", d);
+    if (q && !S.isIOS) q.focus();
+    else { const t = $("#sheet-title", d); if (t) t.focus({ preventScroll: true }); }
+  }
+}
+
+// ---------- navigation ----------
+
+/** Applies a route (from Back/Forward, a link, or our own navigation). */
+function apply(route) {
+  const prevPanels = S.panels;
+  const week = route.tab === "week" ? parseInt(route.arg, 10) || 0 : S.week;
+  const viewChanged = route.tab !== S.tab || week !== S.week;
+  if (route.tab !== S.tab && S.tab) S.scroll[S.tab] = scrollY;
+  const tabChanged = route.tab !== S.tab;
+  S.tab = route.tab;
+  S.week = week;
+  S.panels = S.E ? route.panels : route.panels.filter((p) => p === "data");
+  if (S.tab !== prefs.tab) { Data.setPrefs({ tab: S.tab }); prefs.tab = S.tab; }
+  if (viewChanged) {
+    render();
+    if (tabChanged) scrollTo(0, S.scroll[S.tab] || 0);
+  }
+  if (S.panels.join("|") !== prevPanels.join("|") || (S.panels.length && !sheet().open)) syncSheet(prevPanels);
+}
+Router.listen(apply);
+
+function goTab(tab) {
+  if (S.panels.length) return;
+  if (tab === S.tab) {                                            // tapping the tab you're on: back to the top (and to this week)
+    if (tab === "week" && S.week) setWeek(0);
+    scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" });
+    return;
+  }
+  const route = { tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] };
+  Router.replace(route);
+  apply(route);
+  const h = $("#page-title");
+  if (h) h.focus({ preventScroll: true });
+}
+
+function setWeek(n) {
+  const route = { tab: "week", arg: n ? String(n) : "", panels: S.panels };
+  Router.replace(route);
+  apply(route);
+  announce(L.week(S.E, L.addDays(S.E, S.E.todayIso, n * 7)).title === "This week" ? "This week" : "Week of " + L.weekRange(S.E, L.startOfWeek(S.E, L.addDays(S.E, S.E.todayIso, n * 7))));
+}
+
+function open(route) {
+  if (!S.E && route !== "data") return;
+  const i = S.panels.indexOf(route);
+  if (i >= 0) {                                                    // already open further back: return to it, no copy
+    if (i < S.panels.length - 1) Router.pop(current(), S.panels.length - 1 - i);
+    return;
+  }
+  if (!S.panels.length) S.opener = document.activeElement;
+  if (route.startsWith("meet:")) S.part = "day";
+  const panels = S.panels.length >= 4 ? [...S.panels.slice(1), route] : [...S.panels, route];
+  const next = { ...current(), panels };
+  Router.push(next);
+  apply(next);
+}
+const back = () => Router.pop(current(), 1);
+const closeAll = () => Router.pop(current(), S.panels.length);
+
+// ---------- gestures ----------
+
+/** Swipe the days sideways for the next or previous week. */
+function bindWeekSwipe() {
+  const el = $("#days");
+  if (!el) return;
+  let x0 = null, y0 = null;
+  el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { tap(); setWeek(S.week + (dx < 0 ? 1 : -1)); }
+  }, { passive: true });
+}
+
+/** Drag the panel down to close it: follows the finger, closes past a quarter of its height or on a quick flick. */
+function bindSheetDrag(d) {
+  let g = null;
+  d.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    const onBar = !!e.target.closest(".bar");
+    const body = $(".body", d);
+    if (!onBar && (!body || body.scrollTop > 0 || e.target.closest("input, textarea, .table-wrap, .chips"))) return;
+    g = { y0: e.touches[0].clientY, x0: e.touches[0].clientX, dy: 0, on: false, samples: [] };
+  }, { passive: true });
+  d.addEventListener("touchmove", (e) => {
+    if (!g) return;
+    const y = e.touches[0].clientY, dy = y - g.y0, dx = e.touches[0].clientX - g.x0;
+    if (!g.on) {
+      if (dy > 10 && dy > Math.abs(dx)) { g.on = true; d.classList.add("dragging"); }
+      else if (dy < -4 || Math.abs(dx) > 10) { g = null; return; }
+      else return;
+    }
+    e.preventDefault();
+    g.dy = dy;
+    g.samples.push([performance.now(), dy]);
+    if (g.samples.length > 5) g.samples.shift();
+    d.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!g) return;
+    const { on, dy, samples } = g;
+    g = null;
+    if (!on) return;
+    d.classList.remove("dragging");
+    const [t0, y0] = samples[0] || [0, 0], [t1, y1] = samples[samples.length - 1] || [1, 0];
+    const v = (y1 - y0) / Math.max(1, t1 - t0);                    // px per ms
+    if (dy > d.offsetHeight * 0.25 || (v > 0.5 && dy > 30)) closeAll();
+    else d.style.transform = "";
+  };
+  d.addEventListener("touchend", end);
+  d.addEventListener("touchcancel", end);
+}
+
+// ---------- the top bar (small title once the large one scrolls away) ----------
+
+let ticking = false;
+function onScroll() {
+  if (ticking) return;
+  ticking = true;
+  requestAnimationFrame(() => {
+    ticking = false;
+    const h = $("#page-title");
+    const on = !!h && h.getBoundingClientRect().bottom < 0;
+    $(".topbar").classList.toggle("on", on);
+  });
+}
+
+// ---------- messages ----------
+
+let toastTimer = null;
+function toast(text, { bad = false, action = null } = {}) {
+  const t = $("#toast");
+  t.className = "toast" + (bad ? " bad" : "") + (action ? "" : " only");
+  t.innerHTML = String(html`<span>${text}</span>${action ? html`<button data-act="toast">${action.label}</button>` : ""}`);
+  t._run = action && action.run;
+  t.hidden = false;
+  requestAnimationFrame(() => t.classList.add("in"));
+  announce(text);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, action ? 6000 : 3500);
+}
+function hideToast() {
+  const t = $("#toast");
+  t.classList.remove("in");
+  setTimeout(() => { if (!t.classList.contains("in")) t.hidden = true; }, 250);
+}
+
+// ---------- data ----------
+
+function setData(raw, { quiet = true } = {}) {
+  try {
+    S.E = createEngine(tolerant(raw), FIXED_TODAY);
+    S.raw = raw;
+    S.error = null;
+    S.day = S.E.todayIso;
+    S.titles = {};
+    return true;
+  } catch (e) {
+    console.error(e);
+    if (!quiet) throw new Error("The data couldn’t be read: " + e.message);
+    S.error = "The data on this phone couldn’t be read: " + e.message;
+    S.E = null;
+    return false;
+  }
+}
+
+function redraw() {
+  render();
+  if (S.panels.length) renderSheet();
+}
+
+async function refresh({ quiet = true } = {}) {
+  if (!S.source || S.source.kind !== "github") { if (!quiet) toast("Pick the file again to update it"); return; }
+  S.lastCheck = Date.now();
+  if (!quiet) { S.busy = true; redraw(); }
+  try {
+    const r = await Data.refresh();
+    S.lastError = null;
+    S.meta = Data.meta();
+    if (r.changed) {
+      if (!setData(r.raw)) {                                       // the new file can't be shown: keep the last good one
+        const prevRaw = await Data.restorePrevious();
+        if (prevRaw) setData(prevRaw);
+        S.meta = Data.meta();
+        toast("The new data couldn’t be read, so the previous copy is still showing", { bad: true });
+      } else toast("Updated");
+    } else if (!quiet) toast("Already up to date");
+  } catch (e) {
+    S.lastError = navigator.onLine ? "couldn’t check" : null;
+    if (!quiet) toast(e.message, { bad: true });
+  } finally {
+    S.busy = false;
+    redraw();
+  }
+}
+
+// ---------- calendar ----------
+
+async function saveCalendar(events, filename) {
+  if (!events.length) { toast("Nothing coming up to add"); return; }
+  const text = Cal.calendarFile(events);
+  const file = typeof File === "function" ? new File([text], filename, { type: "text/calendar" }) : null;
+  if (S.isIOS) {
+    // iOS shows "Add to Calendar" when it opens a calendar file.
+    const a = document.createElement("a");
+    a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(text);
+    a.target = "_blank";
+    document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return; } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/calendar" }));
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast("Calendar file saved: open it to add the events");
+}
+
+// ---------- actions ----------
+
+async function act(name, arg, el) {
+  const E = S.E;
+  switch (name) {
+    case "week": setWeek(arg === "home" ? 0 : S.week + +arg); break;
+    case "jump": S.afterClose = () => setWeek(+arg); closeAll(); break;
+    case "past": S.pastOpen = !S.pastOpen; render(); break;
+    case "course": S.course = arg; S.event = null; Data.setPrefs({ course: arg }); render(); announce(arg === "LC" ? "50 metre pool times" : "25 metre pool times"); break;
+    case "event": {
+      S.event = arg; render();
+      const card = $(".ev");
+      if (card) {
+        const r = card.getBoundingClientRect();
+        if (r.top < 60 || r.top > innerHeight * 0.5) card.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+      }
+      announce(arg + " selected");
+      break;
+    }
+    case "part": S.part = arg; renderSheet(); break;
+    case "close": closeAll(); break;
+    case "back": back(); break;
+    case "try": { S.q = arg; const q = $("#q"); if (q) q.value = arg; updateSearch(); break; }
+    case "unofficial": S.unofficial = !S.unofficial; Data.setPrefs({ unofficial: S.unofficial }); render(); break;
+    case "tick": {
+      const ticked = Data.toggleTick(arg).has(arg);
+      tap();
+      redraw();
+      if (ticked) toast("Done", { action: { label: "Undo", run: () => { Data.toggleTick(arg); redraw(); } } });
+      break;
+    }
+    case "toast": { const t = $("#toast"); if (t._run) t._run(); hideToast(); break; }
+    case "share": {
+      const m = E.D.meets.find((x) => x.id === arg);
+      const text = E.shareText(m);
+      try {
+        if (navigator.share) await navigator.share({ title: m.short || m.name, text });
+        else { await navigator.clipboard.writeText(text); toast("Copied the meet details"); }
+      } catch (e) { if (e && e.name !== "AbortError") toast("Couldn’t share", { bad: true }); }
+      break;
+    }
+    case "cal-meet": {
+      const m = E.D.meets.find((x) => x.id === arg);
+      const dates = L.swimmerDates(m);
+      const evs = dates.filter((d) => E.days(d) >= 0 || dates.length === 1).map((d) => Cal.meetEvent(E, m, d));
+      await saveCalendar(evs, (m.short || m.name).replace(/\W+/g, "-") + ".ics");
+      break;
+    }
+    case "cal-all": await saveCalendar(Cal.upcomingEvents(E, 12), "swim-squad.ics"); break;
+    case "refresh": await refresh({ quiet: false }); break;
+    case "demo":
+      try { const raw = await Data.loadDemo(); setData(raw, { quiet: false }); S.source = Data.source(); S.meta = Data.meta(); afterConnect("Showing the sample data"); }
+      catch (e) { toast(e.message, { bad: true }); }
+      break;
+    case "forget":
+      if (confirm("Forget the swim data on this phone? You can connect it again at any time.")) {
+        await Data.forget();
+        S.E = null; S.raw = null; S.source = null; S.meta = {};
+        S.afterClose = () => render();
+        if (S.panels.length) closeAll(); else render();
+      }
+      break;
+    case "diagnostics": {
+      const src = S.source || {};
+      const info = { version: S.built, source: src.kind || null, repo: src.repo || null, path: src.path || null,
+        lastUpdated: S.raw && S.raw.meta ? S.raw.meta.last_updated : null, checked: S.meta.checked ? new Date(S.meta.checked).toISOString() : null,
+        warnings: S.meta.warnings || [], online: navigator.onLine, standalone: S.standalone, userAgent: navigator.userAgent };
+      try { await navigator.clipboard.writeText(JSON.stringify(info, null, 1)); toast("Copied"); }
+      catch { toast("Couldn’t copy", { bad: true }); }
+      break;
+    }
+  }
+}
+
+function afterConnect(message) {
+  S.setupError = null;
+  S.busy = false;
+  if (S.panels.length) { S.afterClose = () => { render(); toast(message); }; closeAll(); }
+  else { const route = { tab: S.tab || "week", arg: "", panels: [] }; Router.replace(route); S.tab = null; apply(route); toast(message); }
+}
+
+function updateSearch() {
+  const res = $("#results");
+  if (res) res.innerHTML = String(searchResults(S, S.E));
+}
+
+// ---------- events ----------
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab], [data-go], [data-act]");
+  if (!t || t.disabled || t.tagName === "INPUT") return;
+  if (t.dataset.tab) { e.preventDefault(); goTab(t.dataset.tab); return; }
+  if (t.dataset.go) { e.preventDefault(); open(t.dataset.go); return; }
+  act(t.dataset.act, t.dataset.arg, t);
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "q") { S.q = e.target.value; updateSearch(); }
+});
+
+document.addEventListener("change", async (e) => {
+  if (e.target.dataset.act !== "file" || !e.target.files[0]) return;
+  try {
+    const raw = await Data.importFile(e.target.files[0]);
+    setData(raw, { quiet: false });
+    S.source = Data.source(); S.meta = Data.meta();
+    afterConnect("Data loaded");
+  } catch (err) {
+    const box = $("#file-err");
+    if (box) { box.textContent = err.message; box.scrollIntoView({ block: "center" }); }
+  }
+});
+
+document.addEventListener("submit", async (e) => {
+  if (e.target.dataset.form !== "github") return;
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const setup = Data.parseSetup(f.get("token"));
+  const gh = { repo: (setup && setup.repo) || f.get("repo") || S.defaultRepo, path: (setup && setup.path) || f.get("path"), token: (setup && setup.token) || Data.cleanToken(f.get("token")) };
+  // Update the button and the message in place: redrawing would wipe what was typed.
+  const go = $("#gh-go", e.target), box = $("#gh-err", e.target);
+  const busy = (on) => { go.disabled = on; go.lastElementChild.textContent = on ? "Connecting…" : "Connect"; };
+  busy(true); box.textContent = "";
+  try {
+    const raw = await Data.connectGitHub(gh);
+    setData(raw, { quiet: false });
+    S.source = Data.source(); S.meta = Data.meta();
+    afterConnect("Connected");
+  } catch (err) {
+    busy(false);
+    box.textContent = err.message;
+    box.scrollIntoView({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+  }
+});
+
+addEventListener("scroll", onScroll, { passive: true });
+addEventListener("online", () => { refreshFresh(); refresh(); });
+addEventListener("offline", () => { refreshFresh(); render(); });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { if (S.reloadPending) location.reload(); return; }
+  if (S.reg) S.reg.update().catch(() => {});
+  if (!S.raw) return;
+  if (!FIXED_TODAY && S.E && createEngine(tolerant(S.raw)).todayIso !== S.day) { setData(S.raw); redraw(); }   // a new day
+  if (Date.now() - S.lastCheck > 60000) refresh();
+});
+
+{
+  const d = sheet();
+  d.addEventListener("cancel", (e) => { e.preventDefault(); closeAll(); });            // Escape
+  d.addEventListener("click", (e) => {                                                // tap on the dimmed backdrop
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right) closeAll();
+  });
+  bindSheetDrag(d);
+  const bar = document.createElement("div");
+  bar.className = "topbar";
+  bar.setAttribute("aria-hidden", "true");
+  bar.innerHTML = "<span></span>";
+  document.body.appendChild(bar);
+}
+
+// ---------- start ----------
+
+async function start() {
+  try {
+    const v = await (await fetch("./version.json", { cache: "no-store" })).json();
+    S.built = v.built + " · " + v.version; S.demoAvailable = !!v.demo;
+  } catch { /* offline: fine */ }
+
+  // A setup link (…#connect=CODE) connects straight away, then the code is wiped from the address.
+  if (location.hash.includes("connect=")) {
+    const setup = Data.parseSetup(location.hash);
+    history.replaceState(null, "", location.pathname + location.search);
+    if (setup && setup.repo) { try { await Data.connectGitHub(setup); } catch (e) { S.setupError = e.message; } }
+  }
+  const c = await Data.cached();
+  S.meta = c.meta || {}; S.source = c.source;
+  if (c.raw && !setData(c.raw)) {
+    const prev = await Data.restorePrevious();
+    if (prev && setData(prev)) { S.meta = Data.meta(); S.source = Data.source(); }
+  }
+  if (!S.E && S.demoAvailable && params.has("demo")) {
+    try { setData(await Data.loadDemo()); S.source = Data.source(); S.meta = Data.meta(); } catch { /* shown on the setup screen */ }
+  }
+  const route = location.hash.startsWith("#/") ? Router.parse() : { tab: ["week", "meets", "times"].includes(params.get("tab")) ? params.get("tab") : prefs.tab, arg: "", panels: [] };
+  if (params.get("open")) route.panels = [params.get("open")];
+  Router.replace(route);
+  apply(route);
+  if (S.raw) refresh();
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    try { S.reg = await navigator.serviceWorker.register("./sw.js"); } catch { /* not essential */ }
+    let had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!had) { had = true; return; }                                         // the first install: nothing to reload
+      if (Date.now() - S.startedAt < 4000 && !S.panels.length) location.reload();   // just opened: show the new version now
+      else S.reloadPending = true;                                              // otherwise when the app is next put away
+    });
+  }
+}
+start();
