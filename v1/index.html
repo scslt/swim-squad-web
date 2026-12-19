@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Swim Squad</title>
+<meta name="description" content="Training, meets and times for one swimmer.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#C9E8F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0D3D5E" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Swim Squad">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./app.css">
+</head>
+<body>
+<div class="water" aria-hidden="true"></div>
+<div id="view"></div>
+<nav id="tabbar" class="tabbar" aria-label="Tabs" hidden>
+  <button data-tab="week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Week</button>
+  <button data-tab="meets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 21V4M5 4h12l-2 4 2 4H5"/></svg>Meets</button>
+  <button data-tab="times"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M10 2h4"/></svg>Times</button>
+</nav>
+<div id="sheets"></div>
+<div id="banner" class="banner" role="status" aria-live="polite"></div>
+<noscript><p style="padding:20px">Swim Squad needs JavaScript.</p></noscript>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

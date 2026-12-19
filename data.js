@@ -1,158 +1,130 @@
-// Where the swim data comes from, and what this device remembers. Nothing here leaves the device except
-// the request to GitHub (when connected), which goes straight from the phone to GitHub with the phone's own token.
+// Where the swim data comes from, and what this device remembers about it.
+// Nothing leaves the device except the request to GitHub (when connected), straight from the phone with its own token.
 //
 // Sources:
-//   file    the parent picks swim-data.json (e.g. iCloud Drive › Swim) once; it's kept on the device until they pick again.
-//   github  a private repository holding swim-data.json, read with a read-only token. Refreshes by itself.
-//   demo    the sample data (only in builds made with --demo).
+//   file    the parent picks swim-data.json (e.g. iCloud Drive › Swim); kept on the device until they pick again.
+//   github  a private repository holding swim-data.json, read with a read-only token; refreshes by itself.
+//   demo    the made-up sample data (only in builds made with --demo).
+import * as Store from "./store.js";
+import { checkData } from "./core/contract.js";
+import { fetchData, fetchFileDate, cleanRepo, cleanToken } from "./core/github.js";
 
-const K = { data: "swim.data", meta: "swim.meta", source: "swim.source", ticks: "swim.ticks", prefs: "swim.prefs" };
+export { parseSetup, makeSetup, cleanToken, tokenShape, expiryWarning } from "./core/github.js";
 
-function read(key, fallback = null) {
-  try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
+// Shared with version 1 (it reads them too): source, ticks, prefs. Our own: meta (version 1's etag goes with its own data).
+let gen = 0;                 // bumped by anything that replaces the data, so a refresh already on its way can tell
+const K = { meta: "swim.v2.meta", source: "swim.source", ticks: "swim.ticks", prefs: "swim.prefs" };
+
+/** The data on this device: { raw, meta, source } (raw is null if nothing is connected yet). */
+export async function cached() {
+  await Store.migrate();
+  return { raw: await Store.getBig("data"), meta: Store.get(K.meta, {}), source: Store.get(K.source) };
 }
-function write(key, value) {
-  try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); return true; }
-  catch { return false; }
+export const source = () => Store.get(K.source);
+export const meta = () => Store.get(K.meta, {});
+
+async function save(raw, meta) {
+  const before = await Store.getBig("data");
+  if (before) await Store.setBig("data-prev", { raw: before, meta: Store.get(K.meta, {}), source: Store.get(K.source) });
+  const ok = await Store.setBig("data", raw);
+  Store.set(K.meta, meta);
+  Store.persist();
+  return ok;
 }
 
-/** Throws a friendly error if this isn't swim data. */
-export function validate(raw) {
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.meets) || !raw.swimmer || !raw.training) {
-    throw new Error("That file isn't swim data (it should be swim-data.json from the dashboard).");
-  }
-  return raw;
+/**
+ * Puts back the copy from before the last update (used if the new one can't be shown). Returns its raw data, or null.
+ * `bad` is the etag of the copy that couldn't be shown, so the next check doesn't download it (and complain) again.
+ */
+export async function restorePrevious(bad = null) {
+  const p = await Store.getBig("data-prev");
+  if (!p || !p.raw) return null;
+  gen++;
+  await Store.setBig("data", p.raw);
+  Store.set(K.meta, { ...(p.meta || {}), restored: Date.now(), badEtag: bad });
+  if (p.source) Store.set(K.source, p.source);
+  await Store.setBig("data-prev", null);
+  return p.raw;
 }
 
-export function cached() {
-  return { raw: read(K.data), meta: read(K.meta, {}), source: read(K.source) };
+export async function forget() {
+  gen++;
+  await Store.setBig("data-prev", null);
+  await Store.setBig("data", null);
+  Store.set(K.meta, null);
+  Store.set(K.source, null);
+  Store.set("swim.data", null);          // version 1's copies too: Forget means nothing is left on this device
+  Store.set("swim.meta", null);
 }
-
-function save(raw, meta) {
-  if (!write(K.data, raw)) throw new Error("This device is out of space for the swim data.");
-  write(K.meta, meta);
-}
-
-export function forget() { write(K.data, null); write(K.meta, null); write(K.source, null); }
 
 // ---------- file ----------
 
 export async function importFile(file) {
+  gen++;
   let raw;
-  try { raw = JSON.parse(await file.text()); } catch { throw new Error("That file couldn't be read as swim data."); }
-  validate(raw);
-  write(K.source, { kind: "file", name: file.name });
-  save(raw, { checked: Date.now(), fileDate: file.lastModified || null });
+  try { raw = JSON.parse(await file.text()); }
+  catch { throw new Error("That file couldn't be read. If it's in iCloud Drive, open it once in Files so it downloads, then try again."); }
+  const { warnings } = checkData(raw);
+  Store.set(K.source, { kind: "file", name: file.name });
+  await save(raw, { checked: Date.now(), fileDate: file.lastModified || null, warnings });
   return raw;
 }
 
 // ---------- demo ----------
 
 export async function loadDemo() {
+  gen++;
   const res = await fetch("./sample.json", { cache: "no-store" });
   if (!res.ok) throw new Error("No sample data in this build.");
-  const raw = validate(await res.json());
-  write(K.source, { kind: "demo" });
-  save(raw, { checked: Date.now(), fileDate: null });
+  const raw = await res.json();
+  const { warnings } = checkData(raw);
+  Store.set(K.source, { kind: "demo" });
+  await save(raw, { checked: Date.now(), fileDate: null, warnings });
   return raw;
 }
 
 // ---------- GitHub ----------
 
-/** GitHub tokens are letters, digits and underscores only: drop anything else a paste brings along (spaces, line breaks, invisible characters). */
-export const cleanToken = (t) => String(t || "").normalize("NFKC")
-  .replace(/[\p{Pc}\p{Pd}]/gu, "_")            // look-alike underscores (and dashes) from a paste become real underscores
-  .replace(/[^A-Za-z0-9_]/g, "");
-
-/** "github_pat_11AB…wXyZ, 93 characters": enough to compare with GitHub's page without showing the whole token. */
-export const tokenShape = (t) => `${t.slice(0, 15)}…${t.slice(-4)}, ${t.length} characters`;
-
-/** A setup code (or link) carries the repository, file and token: base64url(JSON). */
-export function parseSetup(text) {
-  const t = String(text || "").trim();
-  const bare = cleanToken(t);
-  if (/^(github_pat_|ghp_)\w+$/.test(bare) && bare.length >= 30) return { token: bare };
-  const m = t.match(/connect=([A-Za-z0-9_\-+/=]+)/) || t.match(/^([A-Za-z0-9_\-+/=]{40,})$/);
-  if (m) {
-    try {
-      const json = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
-      if (json.token && json.repo) return { repo: json.repo, path: json.path || "swim-data.json", token: json.token };
-    } catch { /* not a setup code */ }
-  }
-  return null;
-}
-export function makeSetup({ repo, path, token }) {
-  return btoa(JSON.stringify({ repo, path, token })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function githubGet(gh, etag) {
-  const url = `https://api.github.com/repos/${gh.repo}/contents/${gh.path.split("/").map(encodeURIComponent).join("/")}`;
-  // Only headers GitHub accepts from a browser (Authorization, Accept, If-None-Match).
-  const headers = { Authorization: "Bearer " + gh.token, Accept: "application/vnd.github.raw+json" };
-  if (etag) headers["If-None-Match"] = etag;
-  let res;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 20000);
-  try { res = await fetch(url, { headers, cache: "no-store", signal: ctl.signal }); }
-  catch (e) { throw new Error(e && e.name === "AbortError" ? "GitHub didn't answer within 20 seconds. Try again." : "Couldn't reach GitHub (no connection, or the browser blocked the request)."); }
-  finally { clearTimeout(timer); }
-  if (res.status === 304) return { unchanged: true };
-  if (res.status === 401) {
-    const why = await res.json().then((j) => j.message).catch(() => "");
-    const expect = gh.token.startsWith("github_pat_") ? " A fine-grained token is usually 93 characters." : gh.token.startsWith("ghp_") ? " A classic token is 40 characters." : " It should start github_pat_.";
-    throw new Error(`GitHub didn't accept the token${why ? ` ("${why}")` : ""}. The app sent ${tokenShape(gh.token)}.${expect} If that doesn't match the token GitHub showed you, paste it again; if it does, the token may have expired or been deleted.`);
-  }
-  if (res.status === 403 || res.status === 404) throw new Error(`GitHub can't find ${gh.path} in ${gh.repo} with this token.`);
-  if (!res.ok) throw new Error(`GitHub said ${res.status}. Showing the last copy.`);
-  let raw;
-  try { raw = JSON.parse(await res.text()); } catch { throw new Error(`${gh.path} in ${gh.repo} isn't valid JSON.`); }
-  return { raw: validate(raw), etag: res.headers.get("ETag") };
-}
-
-/** When the file was last changed in the repository (for "Data from …"). Best effort. */
-async function githubFileDate(gh) {
-  try {
-    const url = `https://api.github.com/repos/${gh.repo}/commits?path=${encodeURIComponent(gh.path)}&per_page=1`;
-    const res = await fetch(url, { headers: { Authorization: "Bearer " + gh.token, Accept: "application/vnd.github+json" }, cache: "no-store" });
-    if (!res.ok) return null;
-    const list = await res.json();
-    return list[0] ? Date.parse(list[0].commit.committer.date) : null;
-  } catch { return null; }
-}
-
 export async function connectGitHub(gh) {
-  const clean = { repo: gh.repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, ""), path: (gh.path || "swim-data.json").trim(), token: cleanToken(gh.token) };
-  if (!/^[\w.-]+\/[\w.-]+$/.test(clean.repo)) throw new Error("The repository should look like owner/name.");
-  const r = await githubGet(clean, null);
-  write(K.source, { kind: "github", ...clean });
-  save(r.raw, { checked: Date.now(), etag: r.etag, fileDate: await githubFileDate(clean) });
+  gen++;
+  const clean = { repo: cleanRepo(gh.repo), path: String(gh.path || "swim-data.json").trim() || "swim-data.json", token: cleanToken(gh.token) };
+  if (!clean.token) throw new Error("Paste the token (it starts github_pat_).");
+  const r = await fetchData(clean, null);
+  const { warnings } = checkData(r.raw);
+  // GitHub's own expiry date when the browser can read it; otherwise the date the parent typed in.
+  Store.set(K.source, { kind: "github", ...clean, expires: r.expires || (Number.isFinite(gh.expires) ? gh.expires : null) });
+  await save(r.raw, { checked: Date.now(), etag: r.etag, fileDate: await fetchFileDate(clean), warnings });
   return r.raw;
 }
 
 /**
  * Fetch the latest data if the source can refresh by itself.
- * Returns { raw, changed } or { unchanged: true } or { skipped: true }; throws a friendly error.
+ * Returns { raw, changed: true } | { unchanged: true } | { skipped: true }; throws a friendly error.
  */
 export async function refresh() {
-  const src = read(K.source);
+  const src = Store.get(K.source);
   if (!src || src.kind !== "github") return { skipped: true };
-  const meta = read(K.meta, {});
-  const r = await githubGet(src, meta.etag);
-  if (r.unchanged) { write(K.meta, { ...meta, checked: Date.now() }); return { unchanged: true }; }
-  save(r.raw, { checked: Date.now(), etag: r.etag, fileDate: (await githubFileDate(src)) || meta.fileDate || null });
-  return { raw: r.raw, changed: true };
+  const m = Store.get(K.meta, {}), g = gen;
+  const r = await fetchData(src, m.etag);
+  // Connect, Forget or a file import happened while this was on its way: its answer is about the old source.
+  if (g !== gen) return { skipped: true };
+  if (r.expires && r.expires !== src.expires) Store.set(K.source, { ...src, expires: r.expires });
+  if (r.unchanged || (r.etag && r.etag === m.badEtag)) { Store.set(K.meta, { ...m, checked: Date.now() }); return { unchanged: true }; }
+  const { warnings } = checkData(r.raw);
+  const fileDate = (await fetchFileDate(src)) || m.fileDate || null;
+  if (g !== gen) return { skipped: true };
+  await save(r.raw, { checked: Date.now(), etag: r.etag, fileDate, warnings });
+  return { raw: r.raw, changed: true, etag: r.etag };
 }
-
-export function source() { return read(K.source); }
 
 // ---------- ticks and preferences (this device only) ----------
 
-export function ticks() { return new Set(read(K.ticks, [])); }
+export const ticks = () => new Set(Store.get(K.ticks, []));
 export function toggleTick(key) {
   const s = ticks();
   if (s.has(key)) s.delete(key); else s.add(key);
-  write(K.ticks, [...s]);
+  Store.set(K.ticks, [...s]);
   return s;
 }
-export function prefs() { return { tab: "week", course: "SC", unofficial: false, ...read(K.prefs, {}) }; }
-export function setPrefs(p) { write(K.prefs, { ...prefs(), ...p }); }
+export const prefs = () => ({ tab: "week", course: "SC", unofficial: false, ...Store.get(K.prefs, {}) });
+export const setPrefs = (p) => Store.set(K.prefs, { ...prefs(), ...p });
