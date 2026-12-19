@@ -10,9 +10,12 @@ export function weekView(S, E, ticks) {
   const spoken = (titled ? w.title + ", " : "") + w.range;
   const nav = html`<div class="weeknav" role="group" aria-label="Week">
     <button class="fab" data-act="week" data-arg="-1" aria-label="Previous week">${icon("back")}</button>
-    <button class="range" data-go="weeks"><span class="grow">${titled ? html`${w.title} <span class="sub">${L.weekRangeShort(E, w.monday)}</span>` : w.range}</span>${icon("down")}<span class="sr">. ${spoken}. Jump to a week</span></button>
-    <button class="fab" data-act="week" data-arg="1" aria-label="Next week">${icon("next")}</button>
-    ${w.isThisWeek ? "" : html`<button class="fab today" data-act="week" data-arg="home">Today</button>`}</div>`;
+    <button class="range" data-go="weeks"><span class="grow" aria-hidden="true"><span class="l1">${titled ? w.title : S.week > 0 ? `In ${S.week} weeks` : `${-S.week} weeks ago`}</span><span class="sub">${L.weekRangeShort(E, w.monday)}</span></span>${icon("down")}<span class="sr">${spoken}. Jump to a week</span></button>
+    <button class="fab" data-act="week" data-arg="1" aria-label="Next week">${icon("next")}</button></div>`;
+  // Back to this week sits up in the title row, away from the arrows, so the arrows never move under a thumb.
+  // On this week it's there but hidden, so the row is the same height either way and nothing below it moves.
+  const today = w.isThisWeek ? html`<span class="pillbtn today ghost" aria-hidden="true">${icon("back")}This week</span>`
+    : html`<button class="pillbtn today" data-act="week" data-arg="home" aria-label="Back to this week">${icon("back")}This week</button>`;
 
   const lead = [];
   if (w.isThisWeek && S.expiry) lead.push(html`<button class="banner warn tap" data-go="data">${icon("warn")}<span class="grow">${S.expiry.text}</span>${chev()}</button>`);
@@ -44,7 +47,7 @@ export function weekView(S, E, ticks) {
       <div class="items">${d.lines.length ? d.lines.map(line) : html`<div class="free">Nothing on</div>`}</div></div>`;
   });
 
-  return html`${top("Week", sw)}${nav}${lead}
+  return html`${top("Week", sw, today)}${nav}${lead}
     <section aria-labelledby="days-h"><h2 class="sr" id="days-h">${spoken}</h2><div class="card days" id="days">${pastRow}${days}</div></section>
     ${foot(S.fresh)}`;
 }

@@ -21,13 +21,14 @@ const params = new URLSearchParams(location.search);
 const realDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d + "T12:00:00Z").toISOString().slice(0, 10) === d;
 const FIXED_TODAY = realDay(params.get("today") || "") ? params.get("today") : null;
 const TAB_NAMES = { week: "Week", meets: "Meets", times: "Times" };
+const TABS = ["week", "meets", "times"];
 const prefs = Data.prefs();
 
 const S = {
   raw: null, E: null, meta: {}, source: null, error: null, built: null, demoAvailable: false,
   tab: null, week: 0, panels: [], part: "day", q: "",
   course: prefs.course, unofficial: prefs.unofficial, event: null, pastOpen: false,
-  scroll: {}, titles: {}, opener: null, busy: false, setupError: null, lastCheck: 0, lastError: null, afterClose: null,
+  scroll: {}, pscroll: {}, pheight: {}, titles: {}, opener: null, busy: false, setupError: null, lastCheck: 0, lastError: null, afterClose: null,
   fresh: { text: "", stale: false }, reloadPending: false, startedAt: Date.now(),
   isIOS: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
   standalone: matchMedia("(display-mode: standalone)").matches || navigator.standalone === true,
@@ -71,7 +72,9 @@ function render() {
     console.error(e);
     out = html`<div class="card"><p class="t">Something in the data couldn’t be shown</p><p class="sub">${e.message}</p></div>`;
   }
+  const y = scrollY;
   view.innerHTML = `<main id="main">${out}</main>`;
+  if (scrollY !== y) scrollTo(0, y);                              // WebKit can lose the place while the old view is swapped out
   for (const a of tabbar.querySelectorAll("a")) {
     if (a.dataset.tab === S.tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
@@ -79,7 +82,6 @@ function render() {
   $(".topbar span").textContent = TAB_NAMES[S.tab];
   onScroll();
   refocus(focusKey, view);
-  bindWeekSwipe();
 }
 
 /** A key that finds "the same control" after a re-render, so focus isn't lost when the screen is redrawn. */
@@ -143,12 +145,14 @@ function renderSheet(prevPanels = S.panels) {
     $(".body", d).scrollTop = keepScroll;
     refocus(focusKey, d);
   }
+  else if (S.panels.length < prevPanels.length && S.pscroll[top]) $(".body", d).scrollTop = S.pscroll[top];   // back where you were
   return sameTop;
 }
 
 function syncSheet(prevPanels) {
   const d = sheet();
   if (!S.panels.length) {
+    syncUnder(prevPanels);
     if (d.open) {
       hideSheet().then(() => {
         document.body.classList.remove("locked");
@@ -161,12 +165,57 @@ function syncSheet(prevPanels) {
     if (S.afterClose) { const f = S.afterClose; S.afterClose = null; f(); }
     return;
   }
+  const wasOpen = d.open && !d.classList.contains("closing");
   const same = renderSheet(prevPanels);
-  if (!d.open || d.classList.contains("closing")) { showSheet(); document.body.classList.add("locked"); }
+  if (!wasOpen) { showSheet(); document.body.classList.add("locked"); }
+  else if (!same && !reduced()) {                                  // a card slides up over the last, or the last comes forward
+    const cls = S.panels.length > prevPanels.length ? "push" : "pop";
+    d.classList.remove("push", "pop"); void d.offsetWidth; d.classList.add(cls);
+    d.addEventListener("animationend", () => d.classList.remove(cls), { once: true });
+  }
+  syncUnder(prevPanels);
   if (!same) {
     const q = $("#q", d);
     if (q && !S.isIOS) q.focus();
     else { const t = $("#sheet-title", d); if (t) t.focus({ preventScroll: true }); }
+  }
+}
+
+/**
+ * The card underneath: when one panel opens from another (an entry from a meet), the one you came from stays in
+ * view, set back and dimmed above the new card, as iOS stacks its sheets. A tap on it goes back to it.
+ */
+function syncUnder(prevPanels) {
+  let u = $("#under");
+  const prev = S.panels.length > 1 ? S.panels[S.panels.length - 2] : null;
+  sheet().classList.toggle("stacked", !!prev);
+  if (!prev) {
+    if (u && !u.classList.contains("leaving")) {
+      if (reduced() || S.panels.length) u.remove();
+      else { u.classList.add("leaving"); setTimeout(() => u.remove(), 300); }
+    }
+    return;
+  }
+  if (u && u.classList.contains("leaving")) { u.remove(); u = null; }
+  const fresh = !u;
+  if (!u) {
+    u = document.createElement("div");
+    u.id = "under"; u.className = "under"; u.inert = true; u.setAttribute("aria-hidden", "true");
+    document.body.appendChild(u);
+  }
+  if (u.dataset.route !== prev) {
+    let p;
+    try { p = panel(S, S.E, prev, Data.ticks()); } catch { p = { body: "" }; }
+    u.innerHTML = String(html`<div class="bar"><span class="grab"></span></div><div class="body">${p.body}</div>`);
+    u.querySelectorAll("[id]").forEach((e) => e.removeAttribute("id"));
+    u.dataset.route = prev;
+    $(".body", u).scrollTop = S.pscroll[prev] || 0;
+  }
+  // As tall as the card was, and always peeking above the one on top.
+  const top = sheet().offsetHeight || 0;
+  u.style.height = Math.max(S.pheight[prev] || 0, top + 16) + "px";
+  if (fresh && prevPanels.length < S.panels.length && !reduced()) {
+    u.classList.add("fresh"); void u.offsetWidth; u.classList.remove("fresh");
   }
 }
 
@@ -190,34 +239,44 @@ function apply(route) {
   if (S.focusAfter && !S.panels.length) { const el = $(S.focusAfter); S.focusAfter = null; if (el) el.focus({ preventScroll: true }); }
   if (S.panels.join("|") !== prevPanels.join("|") || (S.panels.length && !sheet().open)) syncSheet(prevPanels);
 }
-Router.listen(apply);
 
-function goTab(tab) {
+function goTab(tab, slide) {
   if (S.panels.length) return;
   if (tab === S.tab) {                                            // tapping the tab you're on: back to the top (and to this week)
     if (tab === "week" && S.week) setWeek(0);
     scrollTo({ top: 0, behavior: reduced() ? "auto" : "smooth" });
     return;
   }
-  const done = go({ tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] });
-  if (!done) { S.focusAfter = "#page-title"; return; }            // focus the new title once Back has landed
+  go({ tab, arg: tab === "week" && S.week ? String(S.week) : "", panels: [] });
+  const m = $("#main");
+  if (slide && m && !reduced()) m.classList.add(slide);
   const h = $("#page-title");
   if (h) h.focus({ preventScroll: true });
 }
 
-/**
- * Change view (tab or week) without a panel. Leaving home (Week, this week) adds one history entry; coming back to it
- * goes Back over that entry; everything else replaces. So Back, or the edge swipe, always lands on home before leaving.
- */
+/** Moves the app to `route` (tab, week, panels). No history: Back is the app's own (see router.js). */
 function go(route) {
-  if (Router.busy()) return false;                                  // a Back is on its way: don't act on the old view
-  const isHome = (r) => r.tab === "week" && !r.arg && !(r.panels || []).length;
-  const cur = Router.parse();
-  if (isHome(route) && Router.fromHome() && !cur.panels.length) { Router.home(); return false; }   // popstate applies it
-  if (isHome(cur) && !isHome(route)) Router.push(route, { fromHome: true });
-  else Router.replace(route);
+  Router.show(route);
   apply(route);
-  return true;
+}
+
+const isHome = (r) => r.tab === "week" && !r.arg && !(r.panels || []).length;
+
+/** One step back: the top panel, else home (Week, this week), else nothing. Back never leaves the app. */
+function appBack() {
+  const cur = current();
+  if (cur.panels.length) return closeTo(cur.panels.length - 1);
+  if (!isHome(cur)) {
+    go({ tab: "week", arg: "", panels: [] });
+    const h = $(S.tab === "week" && cur.tab === "week" ? ".weeknav .range" : "#page-title");
+    if (h) h.focus({ preventScroll: true });
+  }
+}
+
+/** Keep the first `n` panels, close the rest. */
+function closeTo(n) {
+  if (n >= S.panels.length) return;
+  go({ ...current(), panels: S.panels.slice(0, Math.max(0, n)) });
 }
 
 function setWeek(n) {
@@ -229,34 +288,52 @@ function open(route) {
   if (!S.E && route !== "data") return;
   const i = S.panels.indexOf(route);
   if (i >= 0) {                                                    // already open further back: return to it, no copy
-    if (i < S.panels.length - 1) Router.pop(current(), S.panels.length - 1 - i);
+    closeTo(i + 1);
     return;
   }
   if (!S.panels.length) S.opener = document.activeElement;
   if (route.startsWith("meet:")) S.part = "day";
-  // At most four deep. Dropping the oldest keeps the same number of history entries, so replace rather than push.
-  const full = S.panels.length >= 4;
-  const next = { ...current(), panels: full ? [...S.panels.slice(1), route] : [...S.panels, route] };
-  if (full) Router.replace(next); else Router.push(next);
-  apply(next);
+  if (route.startsWith("unwell")) S.reason = null;
+  if (S.panels.length) {                                         // remember how the card looked, to show it underneath
+    const was = S.panels[S.panels.length - 1];
+    S.pscroll[was] = ($(".body", sheet()) || {}).scrollTop || 0;
+    S.pheight[was] = sheet().offsetHeight;
+  }
+  const full = S.panels.length >= 4;                               // at most four deep: drop the oldest
+  go({ ...current(), panels: full ? [...S.panels.slice(1), route] : [...S.panels, route] });
 }
-const back = () => Router.pop(current(), 1);
-const closeAll = () => Router.pop(current(), S.panels.length);
+const back = () => closeTo(S.panels.length - 1);
+const closeAll = () => closeTo(0);
 
 // ---------- gestures ----------
 
-/** Swipe the days sideways for the next or previous week. */
-function bindWeekSwipe() {
-  const el = $("#days");
-  if (!el) return;
-  let x0 = null, y0 = null;
-  el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  el.addEventListener("touchend", (e) => {
-    if (x0 == null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-    x0 = null;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { tap(); setWeek(S.week + (dx < 0 ? 1 : -1)); }
+/**
+ * Swipe sideways between the tabs, in tab-bar order: right to left for the next (Week → Meets → Times), left to right
+ * for the one before. Weeks change with the arrows or the week list, so a sideways swipe always means the same thing.
+ * The screen edges are left to the phone (iOS's own Back swipe starts there), and so are the rows that scroll sideways.
+ */
+function bindTabSwipe() {
+  const el = $("#view");
+  let g = null;
+  el.addEventListener("touchstart", (e) => {
+    const t = e.touches[0];
+    g = null;
+    if (e.touches.length !== 1 || !S.E || S.panels.length) return;
+    if (t.clientX < 28 || t.clientX > innerWidth - 28) return;
+    if (e.target.closest("[data-scroll-x], .table-wrap, .chips, .grid-wrap, input, textarea")) return;
+    g = { x0: t.clientX, y0: t.clientY, t0: performance.now() };
   }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (!g) return;
+    const t = e.changedTouches[0], dx = t.clientX - g.x0, dy = t.clientY - g.y0, ms = performance.now() - g.t0;
+    g = null;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < 2 * Math.abs(dy) || ms > 700) return;
+    const i = TABS.indexOf(S.tab) + (dx < 0 ? 1 : -1);
+    if (i < 0 || i >= TABS.length) return;
+    tap();
+    goTab(TABS[i], dx < 0 ? "from-right" : "from-left");
+  }, { passive: true });
+  el.addEventListener("touchcancel", () => { g = null; }, { passive: true });
 }
 
 /** Drag the panel down to close it: follows the finger, closes past a quarter of its height or on a quick flick. */
@@ -418,7 +495,6 @@ async function act(name, arg, el) {
     case "week":
       if (arg === "home") S.focusAfter = ".weeknav .range";            // the Today button goes away: keep focus nearby
       setWeek(arg === "home" ? 0 : S.week + +arg);
-      if (arg === "home" && !Router.busy() && S.focusAfter) { const el = $(S.focusAfter); S.focusAfter = null; if (el) el.focus({ preventScroll: true }); }
       break;
     case "jump": S.afterClose = () => setWeek(+arg); closeAll(); break;
     case "past": S.pastOpen = !S.pastOpen; render(); break;
@@ -429,13 +505,15 @@ async function act(name, arg, el) {
       S.event = arg; render();
       const card = $(".ev");
       if (card) {
-        const r = card.getBoundingClientRect();
-        if (r.top < 60 || r.top > innerHeight * 0.5) card.scrollIntoView({ block: "start", behavior: reduced() ? "auto" : "smooth" });
+        // Leave the page where the thumb is. Only if the card is out of sight below, scroll just enough to show its top.
+        const r = card.getBoundingClientRect(), tabbar = $(".tabbar"), floor = (tabbar ? tabbar.getBoundingClientRect().top : innerHeight) - 16;
+        if (r.top > floor - 120) scrollBy({ top: Math.min(r.top - (floor - 220), r.top - 80), behavior: reduced() ? "auto" : "smooth" });
       }
       announce(arg + " selected");
       break;
     }
     case "part": S.part = arg; renderSheet(); break;
+    case "reason": S.reason = S.reason === arg ? null : arg; renderSheet(); announce(S.reason ? "Message says: " + (L.ABSENCE_REASONS.find((r) => r.id === arg) || {}).label : "Reason cleared"); break;
     case "close": closeAll(); break;
     case "back": back(); break;
     case "try": { S.q = arg; const q = $("#q"); if (q) q.value = arg; updateSearch(); break; }
@@ -494,7 +572,7 @@ function afterConnect(message) {
   S.setupError = null;
   S.busy = false;
   if (S.panels.length) { S.afterClose = () => { render(); toast(message); }; closeAll(); }
-  else { const route = { tab: S.tab || "week", arg: "", panels: [] }; Router.replace(route); S.tab = null; apply(route); toast(message); }
+  else { const route = { tab: S.tab || "week", arg: "", panels: [] }; S.tab = null; go(route); toast(message); }
 }
 
 function updateSearch() {
@@ -577,9 +655,13 @@ document.addEventListener("visibilitychange", () => {
   d.addEventListener("click", (e) => {                                                // tap on the dimmed backdrop
     if (e.target !== d) return;
     const r = d.getBoundingClientRect();
-    if (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right) closeAll();
+    if (!(e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) return;
+    const u = $("#under"), ur = u && u.getBoundingClientRect();
+    if (ur && e.clientY >= ur.top && e.clientX >= ur.left && e.clientX <= ur.right) back();   // the card underneath
+    else closeAll();
   });
   bindSheetDrag(d);
+  bindTabSwipe();
   const bar = document.createElement("div");
   bar.className = "topbar";
   bar.setAttribute("aria-hidden", "true");
@@ -615,7 +697,7 @@ async function start() {
   }
   const route = location.hash.startsWith("#/") ? Router.parse() : { tab: ["week", "meets", "times"].includes(params.get("tab")) ? params.get("tab") : prefs.tab, arg: "", panels: [] };
   if (params.get("open")) route.panels = [params.get("open")];
-  Router.replace(route);
+  Router.start(route, appBack);
   apply(route);
   if (S.raw) refresh();
 

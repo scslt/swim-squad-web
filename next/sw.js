@@ -3,7 +3,7 @@
 // Several copies of the app can live on one site (the app at the root, a preview in /next/, an old version in /v1/),
 // and they share the site's caches. So each copy names its cache after its own folder and only ever deletes its own
 // old caches: a preview must never wipe the live app's offline copy.
-const VERSION = "239a75b8ff9e";
+const VERSION = "36cea62338bf";
 const SHELL = ["./","./app.css","./core/contract.js","./core/engine-host.js","./core/engine.js","./core/github.js","./core/ics.js","./core/logic.js","./data.js","./icons/apple-touch-icon.png","./icons/icon-192.png","./icons/icon-512.png","./index.html","./main.js","./manifest.webmanifest","./robots.txt","./router.js","./store.js","./tokens.css","./ui.js","./views/common.js","./views/meets.js","./views/panels.js","./views/setup.js","./views/times.js","./views/week.js"];
 const SCOPE = new URL(self.registration.scope).pathname;          // e.g. /swim-squad-web/ or /swim-squad-web/next/
 const PREFIX = "swim-squad:" + SCOPE + ":";

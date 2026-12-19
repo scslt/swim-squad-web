@@ -209,7 +209,7 @@ function swimmerPanel(S, E) {
   const latest = L.updates(E)[0];
   let h = html`<div class="who"><span class="me" aria-hidden="true">${sw.initial}</span><div><h2 class="ptitle" id="sheet-title" tabindex="-1">${sw.name}</h2><p class="psub">${[sw.squad, sw.age && "age " + sw.age].filter(Boolean).join(" · ")}</p></div></div>
     <div class="tiles">
-      ${unwell ? html`<button class="tile alert" data-go="unwell">${icon("heart")}<span class="t">If unwell</span><span class="sub">Who to tell</span></button>` : ""}
+      ${unwell ? html`<button class="tile alert" data-go="unwell">${icon("cal")}<span class="t">Can’t make it</span><span class="sub">Who to tell</span></button>` : ""}
       <button class="tile" data-go="contacts">${icon("people")}<span class="t">Contacts</span><span class="sub">${contacts.length} ${contacts.length === 1 ? "person" : "people"}</span></button>
       <button class="tile" data-go="pools">${icon("pin")}<span class="t">Pools</span><span class="sub">${Object.keys(E.D.venues || {}).length} with directions</span></button>
       <button class="tile" data-go="updates">${icon("clock")}<span class="t">What changed</span><span class="sub">${latest ? latest.label : "Nothing yet"}</span></button>
@@ -227,31 +227,36 @@ function swimmerPanel(S, E) {
 
 const hasUnwell = (E) => (E.D.contacts || []).some((c) => /unwell|coach/i.test(c.role || ""));
 /** "Can't make it?": the one route to who to tell, from the places a parent finds out he's ill. `ctx` names the session or meet. */
-const cantMake = (E, ctx = "") => (hasUnwell(E) ? navRow(ctx ? "unwell:" + ctx : "unwell", "Can’t make it?", "Who to tell", "heart") : "");
+const cantMake = (E, ctx = "") => (hasUnwell(E) ? navRow(ctx ? "unwell:" + ctx : "unwell", "Can’t make it?", "Who to tell", "cal") : "");
 
-function person(c, mail) {
+/** A contact with call and email buttons. With a message ({subject, body}), also a text button, both prefilled. */
+function person(c, msg) {
   const tel = c.phone ? c.phone.replace(/[^\d+]/g, "") : "";
+  const mail = msg ? "?subject=" + encodeURIComponent(msg.subject) + "&body=" + encodeURIComponent(msg.body) : "";
+  const sms = msg && /^(\+44)?0?7\d{9}$/.test(tel) ? `sms:${tel}?&body=` + encodeURIComponent(msg.body.replace(/^Hello,\n\n/, "").replace(/\n\nThanks$/, "")) : "";
   return html`<div class="row"><span class="grow"><span class="t">${c.name}</span>${c.role ? html`<span class="sub">${c.role}</span>` : ""}</span>
     ${tel ? html`<a class="fab" href="tel:${tel}" aria-label="Call ${c.name}">${icon("phone")}</a>` : ""}
-    ${c.email ? html`<a class="fab" href="mailto:${c.email}${mail || ""}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`;
+    ${sms ? html`<a class="fab" href="${sms}" aria-label="Text ${c.name}">${icon("text")}</a>` : ""}
+    ${c.email ? html`<a class="fab" href="mailto:${c.email}${mail}" aria-label="Email ${c.name}">${icon("mail")}</a>` : ""}</div>`;
 }
 
 function contactsPanel(E) {
   return { title: "Contacts", body: html`${ph("Contacts")}<div class="card list">${(E.D.contacts || []).map((c) => person(c))}</div>` };
 }
 
-function unwellPanel(E, kind, arg) {
+function unwellPanel(S, E, kind, arg) {
   const who = L.swimmer(E).first || "the swimmer";
   const u = L.unwellFor(E, kind, arg);
-  const what = u.label || "the session";
-  const mail = "?subject=" + encodeURIComponent(`${who} can’t swim: ${what}`) + "&body=" + encodeURIComponent(`Hello,\n\n${who} is unwell and can’t swim at ${what}.\n\nThanks`);
-  let h = ph("If unwell", u.label ? html`Tell them before it starts: <b>${u.label}</b>` : `Tell them before the session if ${who} can’t swim.`);
+  const msg = L.absenceMessage(who, u.label, S.reason);
+  let h = ph("Can’t make it", u.label ? html`Tell them before it starts: <b>${u.label}</b>` : `Tell them before the session if ${who} can’t make it.`);
+  h = html`${h}<div class="reasons" role="group" aria-labelledby="why-h"><p class="why" id="why-h"><b>Why?</b> <span class="sub">It goes in the message</span></p><div class="choices">${L.ABSENCE_REASONS.map((r) =>
+    html`<button class="choice" data-act="reason" data-arg="${r.id}" aria-pressed="${S.reason === r.id}">${r.label}</button>`)}</div></div>`;
   if (u.withdraw.length) h = html`${h}<div class="card list">${u.withdraw.map((w) => w.link && safeUrl(w.link)
     ? html`<a class="row" href="${safeUrl(w.link)}" target="_blank" rel="noopener">${icon("warn", null, "lead")}<span class="grow"><span class="t">${w.what}</span><span class="sub">by ${w.when}</span></span>${icon("link", null, "chev")}</a>`
     : html`<div class="row">${icon("warn", null, "lead")}<span class="grow"><span class="t">${w.what}</span><span class="sub">by ${w.when}</span></span></div>`)}</div>`;
-  for (const g of u.groups) h = html`${h}${g.title ? html`<h3 class="h">${g.title}</h3>` : ""}<div class="card list">${g.people.map((c) => person(c, mail))}</div>`;
+  for (const g of u.groups) h = html`${h}${g.title ? html`<h3 class="h">${g.title}</h3>` : ""}<div class="card list">${g.people.map((c) => person(c, msg))}</div>`;
   if (!u.groups.length) h = html`${h}<p class="note">No contacts in the data.</p>`;
-  return { title: "If unwell", body: h };
+  return { title: "Can’t make it", body: h };
 }
 
 function poolsPanel(E) {
@@ -362,7 +367,7 @@ function dataPanel(S) {
 
 // ---------- routing ----------
 
-export const TITLES = { search: "Search", swimmer: "Swimmer", contacts: "Contacts", unwell: "If unwell", pools: "Pools", updates: "What changed",
+export const TITLES = { search: "Search", swimmer: "Swimmer", contacts: "Contacts", unwell: "Can’t make it", pools: "Pools", updates: "What changed",
   documents: "Sources", season: "Season", racelog: "All races", medals: "Medals", qualifying: "Qualifying", data: "Data", weeks: "Weeks", todos: "To do" };
 
 export function panel(S, E, route, ticks) {
@@ -382,7 +387,7 @@ export function panel(S, E, route, ticks) {
     case "search": return searchPanel(S, E);
     case "swimmer": return swimmerPanel(S, E);
     case "contacts": return contactsPanel(E);
-    case "unwell": return unwellPanel(E, a, b);
+    case "unwell": return unwellPanel(S, E, a, b);
     case "pools": return poolsPanel(E);
     case "updates": return updatesPanel(E);
     case "documents": return documentsPanel(E);

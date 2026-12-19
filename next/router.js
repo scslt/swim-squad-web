@@ -3,8 +3,11 @@
 //
 //   #/<tab>[/<arg>][!<panel>]*     tab: week | meets | times;  arg: week offset or "SC/50 Back";  panels: routes like meet:<id>
 //
-// Opening a panel adds an entry. Tab and week changes replace the current one, except the first move away from home
-// (Week, this week): that adds one, so Back comes home before it leaves the app, as in a native app.
+// The app keeps its own back stack, as a native app does, and the browser's history only ever holds two entries:
+// a base and the page you're on. Back (the iOS edge swipe, Android's Back, the browser button) lands on the base; the
+// app puts the top entry straight back and takes one step of its own back: close the top panel, else go home
+// (Week, this week), else nothing. So Back never leaves the app or walks through every screen you passed, and as the
+// top entry is always the newest there is never a page to go Forward to.
 
 const TABS = ["week", "meets", "times"];
 
@@ -24,56 +27,28 @@ export function format({ tab, arg = "", panels = [] }) {
   return "#/" + tab + a + panels.map((p) => "!" + encodeURIComponent(p)).join("");
 }
 
-let listener = null, popping = false, popTimer = 0;
-/** Calls `fn(route)` whenever the route changes through Back/Forward. */
-export function listen(fn) {
-  listener = fn;
-  addEventListener("popstate", () => { popping = false; clearTimeout(popTimer); fn(parse()); });
-}
-
-const depth = () => (history.state && history.state.depth) || 0;
-
-/** Replace the current entry (tab switch, week change): no new history. */
-export function replace(route) {
-  const state = { ...(history.state || {}), depth: depth() };
-  if (route.tab === "week" && !route.arg && !(route.panels || []).length) delete state.fromHome;   // home itself is never "away"
-  history.replaceState(state, "", format(route));
-}
-
-/** Go Back to home over the entry that left it. A second call before it lands is ignored (a quick double tap). */
-export function home() {
-  if (popping) return;
-  popping = true;
-  clearTimeout(popTimer);
-  popTimer = setTimeout(() => { popping = false; }, 1000);
-  history.back();
-}
-/** A Back we started hasn't landed yet. */
-export const busy = () => popping;
-
-/** True when the current entry was added by leaving home (Week, this week): Back returns there. */
-export const fromHome = () => !!(history.state && history.state.fromHome);
-
-/** Open a panel on top of the current route (adds a history entry, so Back closes it). */
-export function push(route, extra = {}) {
-  history.pushState({ depth: depth() + 1, ...extra }, "", format(route));
-}
+let current = null;
 
 /**
- * Close `n` panels. Uses Back when those panels were opened in this session (so the history stays tidy);
- * otherwise (arrived by a link) replaces the entry.
+ * Starts routing on `route`. `back()` is called for every Back the browser reports; it should move the app and
+ * call show() with where it lands.
  */
-export function pop(current, n = current.panels.length) {
-  n = Math.min(n, current.panels.length);
-  if (!n) return;
-  if (popping) return;                     // a second tap on Close before the first Back has landed would leave the app
-  if (depth() >= n) {
-    popping = true;
-    popTimer = setTimeout(() => { popping = false; }, 1000);
-    history.go(-n);
-    return;
+export function start(route, back) {
+  current = route;
+  if (history.state && history.state.swim === "top") history.replaceState({ swim: "top" }, "", format(route));   // a reload
+  else {
+    history.replaceState({ swim: "base" }, "", format({ tab: "week", arg: "", panels: [] }));
+    history.pushState({ swim: "top" }, "", format(route));
   }
-  const next = { ...current, panels: current.panels.slice(0, current.panels.length - n) };
-  history.replaceState({ depth: 0 }, "", format(next));
-  if (listener) listener(next);
+  addEventListener("popstate", (e) => {
+    if (e.state && e.state.swim === "top") return;                 // already on top (a Forward that raced us)
+    history.pushState({ swim: "top" }, "", format(current));       // back on top; this also drops any Forward entry
+    back();
+  });
+}
+
+/** Records where the app now is (tab, week, panels) in the address, without adding history. */
+export function show(route) {
+  current = route;
+  history.replaceState({ swim: "top" }, "", format(route));
 }

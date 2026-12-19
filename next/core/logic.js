@@ -531,7 +531,7 @@ export function meetDetails(E, id) {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const relays = (m.relays || []).filter((q) => q.status !== "withdrawn").map((q) => ({ event: relayName(q.event), leg: q.leg || null, time: q.split || q.time || null, medal: q.medal || null }));
   let eligibility = null;
-  try { const h = E.eligibilityRows(m); if (h && /<tr/.test(h)) eligibility = h; } catch { /* the reference changed: leave it out */ }
+  try { const h = E.eligibilityRows(m); if (h && /<tr/.test(h)) eligibility = h.replace(/\sstyle="[^"]*"/g, ""); /* inline styles break the strict CSP */ } catch { /* the reference changed: leave it out */ }
   return { meet: m, races, relays, facts, folds, deadlines, eligibility, entryLink: m.entry_link || null, entriesNote: m.entries_note || null,
     standard: m.standards_ref || null, share: E.shareText(m) };
 }
@@ -709,6 +709,26 @@ export function unwellFor(E, kind, arg) {
   if (meetOnly && coaches.length && !forMeet) groups.push({ title: kind === "s" ? null : "Training", people: coaches });
   if (!(meetOnly && kind === "s" && coaches.length)) groups.push({ title: meetOnly && coaches.length && !forMeet ? "Meets" : null, people: unwell.length ? unwell : coaches });
   return { label, meetId, withdraw, groups: groups.filter((g) => g.people.length) };
+}
+
+/** Why he can't make it, for the message to the club. Order is how the picker shows them. */
+export const ABSENCE_REASONS = [
+  { id: "unwell", label: "Unwell", says: "is unwell" },
+  { id: "injured", label: "Injured", says: "is injured" },
+  { id: "busy", label: "Something else on", says: "has something else on" },
+  { id: "away", label: "Away", says: "is away" },
+  { id: "other", label: "Other", says: null },
+];
+
+/**
+ * The message to send when he can't make a session or meet: `what` is unwellFor()'s label (or null for "the
+ * session"), `reason` an ABSENCE_REASONS id or nothing (then the message just says he can't make it).
+ */
+export function absenceMessage(who, what, reason) {
+  const r = ABSENCE_REASONS.find((x) => x.id === reason);
+  const thing = what || "the session";
+  const because = r && r.says ? `${who} ${r.says}, so can’t make ${thing}.` : `${who} can’t make ${thing}.`;
+  return { subject: `${who} can’t make ${thing}`, body: `Hello,\n\n${because}\n\nThanks` };
 }
 
 export function sessionDetail(E, index) {
