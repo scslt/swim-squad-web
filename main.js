@@ -468,15 +468,20 @@ async function saveCalendar(events, filename) {
   if (!events.length) { toast("Nothing coming up to add"); return; }
   const text = Cal.calendarFile(events);
   const file = typeof File === "function" ? new File([text], filename, { type: "text/calendar" }) : null;
+  const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
   if (S.isIOS) {
-    // iOS shows "Add to Calendar" when it opens a calendar file.
+    // iOS offers to add a calendar file's events only in Safari itself. A Home Screen app that opens one is stuck on a
+    // blank page with no way back, so it hands the events to add.html in Safari (x-safari-https: opens Safari).
+    const page = new URL("./add.html", location.href);
+    page.search = ""; page.hash = Cal.packEvents(events);
     const a = document.createElement("a");
-    a.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(text);
-    a.target = "_blank";
+    a.href = S.standalone ? page.href.replace(/^https:/, "x-safari-https:") : page.href;
     document.body.appendChild(a); a.click(); a.remove();
+    // That address isn't documented by Apple, so there's always another way.
+    if (S.standalone && canShare) toast("Opening Safari. Nothing happening?", { action: { label: "Share file", run: () => navigator.share({ files: [file] }).catch(() => {}) } });
     return;
   }
-  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+  if (canShare) {
     try { await navigator.share({ files: [file], title: filename }); return; } catch (e) { if (e && e.name === "AbortError") return; }
   }
   const a = document.createElement("a");
@@ -535,11 +540,9 @@ async function act(name, arg, el) {
       } catch (e) { if (e && e.name !== "AbortError") toast("Couldn’t share", { bad: true }); }
       break;
     }
-    case "cal-meet": {
-      const m = E.D.meets.find((x) => x.id === arg);
-      const dates = L.swimmerDates(m);
-      const evs = dates.filter((d) => E.days(d) >= 0 || dates.length === 1).map((d) => Cal.meetEvent(E, m, d));
-      await saveCalendar(evs, (m.short || m.name).replace(/\W+/g, "-") + ".ics");
+    case "cal-one": {
+      const evs = Cal.eventsFor(E, arg);
+      await saveCalendar(evs, ((evs[0] && evs[0].title.replace(/[^\w]+/g, "-").replace(/^-+|-+$/g, "")) || "swim-squad") + ".ics");
       break;
     }
     case "cal-all": await saveCalendar(Cal.upcomingEvents(E, 12), "swim-squad.ics"); break;

@@ -71,7 +71,7 @@ ul { margin: 0; padding-left: 1.2em; }
   padding: calc(var(--sat) + 6px) calc(16px + var(--sar)) var(--bottom-space) calc(16px + var(--sal));
 }
 .view > main, .view[aria-busy] { display: flex; flex-direction: column; gap: 14px; }
-main > section { display: flex; flex-direction: column; gap: 8px; }
+main > section, .body > section { display: flex; flex-direction: column; gap: 8px; }
 main > .weeknav, main > .seg { margin-top: -4px; }
 
 /* Large title row; a small title fades in at the top once it scrolls away (so you always know where you are). */
@@ -99,6 +99,7 @@ main > .weeknav, main > .seg { margin-top: -4px; }
 
 h2.h { font-size: var(--font-title3-size); line-height: var(--font-title3-line); font-weight: 600; padding: 8px 4px 0; display: flex; align-items: baseline; gap: 8px; }
 h3.h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.body h3.h { padding-top: 6px; }
 .h .aside { margin-left: auto; font-size: var(--font-subhead-size); font-weight: 400; color: var(--color-text-2); }
 .foot { text-align: center; font-size: var(--font-footnote-size); line-height: var(--font-footnote-line); color: var(--color-text-2); padding: 8px 8px 0; }
 .foot .warn { color: var(--color-warm); font-weight: 600; }
@@ -153,7 +154,7 @@ h3.h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: var(--tabbar-gap);
   width: min(calc(100% - 32px - var(--sal) - var(--sar)), 420px); height: var(--tabbar-h);
   display: flex; padding: 5px; gap: 2px; border-radius: 31px;
-  background: var(--color-glass); border: 0.5px solid var(--color-border); box-shadow: var(--shadow-float);
+  background: var(--color-bar); border: 0.5px solid var(--color-border); box-shadow: var(--shadow-float);
   -webkit-backdrop-filter: saturate(180%) blur(22px); backdrop-filter: saturate(180%) blur(22px);
 }
 .tabbar a {
@@ -360,6 +361,9 @@ main.from-left { animation: from-left 240ms var(--motion-ease-out); }
 .sheet .body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 16px 24px; display: flex; flex-direction: column; gap: 12px; }
 .sheet .body:last-child { padding-bottom: calc(var(--sab) + 24px); }
 .sheet .dock { flex: none; padding: 10px 16px calc(var(--sab) + 12px); border-top: 0.5px solid var(--color-hairline); background: var(--color-sheet); }
+/* Two or three buttons: tighter so they fit a small phone, and onto another line at large text sizes. */
+.sheet .dock .btns { flex-wrap: wrap; }
+.sheet .dock .btn:not(.icon) { flex: 1 1 auto; padding-inline: 12px; }
 .ptitle { font-size: var(--font-title2-size); line-height: var(--font-title2-line); font-weight: 700; overflow-wrap: anywhere; }
 .ptitle:focus { outline: none; }
 .psub { color: var(--color-text-2); margin-top: 2px; }
@@ -516,3 +520,8 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .hero.soon .then .num { color: var(--color-text); }
 .day.past-toggle { width: 100%; min-height: 44px; align-items: center; padding: 0 16px 0 2px; color: var(--color-text-2); font-size: var(--font-subhead-size); text-align: left; }
 .day.past-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+/* ---------- add.html: "Add to Calendar" in Safari ---------- */
+.addpage main { max-width: 560px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) 16px 40px; display: flex; flex-direction: column; gap: 14px; }
+.addpage ul { margin: 0; padding-left: 0; list-style: none; }
+.addpage .grow > * { display: block; }

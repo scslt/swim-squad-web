@@ -2,6 +2,7 @@
 // Each returns { title, body, dock?, tall? }. `title` names the panel (dialog label and the back button of the next one).
 import { html, raw, icon, safeUrl } from "../ui.js";
 import * as L from "../core/logic.js";
+import { eventsFor } from "../core/ics.js";
 import { status, chev, medal, pbStar, line, todo, navRow, directionsHref } from "./common.js";
 import { meetRow } from "./meets.js";
 import { eventCard, spokenEvent } from "./times.js";
@@ -12,6 +13,10 @@ const gone = (what) => ({ title: what, body: html`${ph(what)}<p class="note">Thi
 
 export { directionsHref };
 const directions = (v) => html`<a class="btn" href="${directionsHref(v)}" target="_blank" rel="noopener">${icon("nav")}Directions</a>`;
+
+/** "Calendar", when this panel's item is still to come and can go in one. */
+const calendar = (E, route, quiet = true) => (eventsFor(E, route).length ? html`<button class="btn${quiet ? " quiet" : ""}" data-act="cal-one" data-arg="${route}" aria-label="Add to Calendar">${icon("cal")}${quiet ? "Calendar" : "Add to Calendar"}</button>` : "");
+const dockOf = (...bits) => (bits.some((b) => b !== "") ? html`<div class="btns">${bits}</div>` : "");
 
 const KIT = [[/goggle/i, "goggles"], [/towel/i, "bag"], [/drink|water|squash|bottle/i, "bottle"], [/snack|food|lunch|banana/i, "food"],
   [/shirt|jumper|clothes|hoodie|t-shirt|top/i, "shirt"], [/bag/i, "bag"], [/shoe|footwear|flip|slider/i, "shoe"], [/list|pb|event|pen/i, "list"],
@@ -100,7 +105,7 @@ function meetPanel(S, E, id, ticks) {
   }
   h = html`${h}<div id="part" role="tabpanel" aria-labelledby="tab-${S.part}">${part}</div>`;
   const dock = p.past ? html`<div class="btns"><button class="btn quiet" data-act="share" data-arg="${id}">${icon("share")}Share</button></div>` : html`<div class="btns">${p.venue ? directions(p.venue) : ""}
-    <button class="btn${p.venue ? " quiet icon" : ""}" data-act="cal-meet" data-arg="${id}" aria-label="Add to Calendar">${icon("cal")}${p.venue ? "" : "Add to Calendar"}</button>
+    ${calendar(E, "meet:" + id, !!p.venue)}
     <button class="btn quiet icon" data-act="share" data-arg="${id}" aria-label="Share the meet details">${icon("share")}</button></div>`;
   return { title: p.meet.short || p.name, body: h, dock, tall: true };
 }
@@ -118,18 +123,19 @@ function changePanel(E, id) {
   const rows = [s0 && s0.venueId ? navRow(`venue:${s0.venueId}`, s0.place, "Pool details", "pin") : "", c.upcoming && s0 && s0.start ? cantMake(E, `s:${c.date}T${s0.start}`) : ""].filter(Boolean);
   if (rows.length) h = html`${h}<div class="card list">${rows}</div>`;
   if (c.was.length) h = html`${h}<div class="card list"><details><summary>Earlier versions${chev()}</summary><div class="inner"><ul>${c.was.map((x) => html`<li>${x}</li>`)}</ul></div></details></div>`;
-  return { title: "Training change", body: h, dock: s0 && s0.venue ? html`<div class="btns">${directions(s0.venue)}</div>` : "" };
+  return { title: "Training change", body: h, dock: dockOf(s0 && s0.venue ? directions(s0.venue) : "", calendar(E, "change:" + id, !!(s0 && s0.venue))) };
 }
 
-function sessionPanel(E, index) {
-  const s = L.sessionDetail(E, index);
+function sessionPanel(E, index, day) {
+  const s = L.sessionDetail(E, index, day);
   if (!s) return gone("Training");
-  let h = ph(s.title, html`Every ${s.day} · <b class="num">${s.time}</b>${s.venue ? " · " + s.venue.name : ""}`);
+  let h = ph(s.title, html`${s.onLabel || "Every " + s.day} · <b class="num">${s.time}</b>${s.venue ? " · " + s.venue.name : ""}`, s.notGoing ? status({ tone: "crit", label: "Not going" }, { pill: true }) : "");
   if (s.note) h = html`${h}<p class="note">${s.note}</p>`;
-  if (s.next.length) h = html`${h}<section aria-labelledby="nx-h"><h3 class="h" id="nx-h">Next</h3><div class="card list">${s.next.map((n) => html`<div class="row"><span class="grow${n.off ? " sub" : ""}">${n.label}</span>${n.off ? status({ tone: "crit", label: n.reason || "Not going" }) : ""}</div>`)}</div></section>`;
-  const nextOn = s.next.find((n) => !n.off);
-  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E, nextOn && L.clock(s.time) ? `s:${nextOn.date}T${L.clock(s.time)}` : "")}</div>`;
-  return { title: "Training", body: h, dock: s.venue ? html`<div class="btns">${directions(s.venue.maps)}</div>` : "" };
+  if (s.next.length) h = html`${h}<section aria-labelledby="nx-h"><h3 class="h" id="nx-h">${s.on ? "Every " + s.day : "Next"}</h3><div class="card list">${s.next.map((n) => html`<div class="row"><span class="grow${n.off ? " sub" : ""}">${n.label}</span>${n.off ? status({ tone: "crit", label: n.reason || "Not going" }) : n.moved ? status({ tone: "warn", label: n.moved }) : ""}</div>`)}</div></section>`;
+  const nextOn = s.next.find((n) => !n.off && n.date === s.on) || (s.on ? null : s.next.find((n) => !n.off));
+  const when = s.on && !s.notGoing && E.days(s.on) >= 0 ? `s:${s.on}T${L.clock(s.time)}` : nextOn && nextOn.start ? `s:${nextOn.date}T${nextOn.start}` : "";
+  if (s.venue || hasUnwell(E)) h = html`${h}<div class="card list">${s.venue ? navRow(`venue:${s.venue.id}`, s.venue.name, "Pool details", "pin") : ""}${cantMake(E, when)}</div>`;
+  return { title: "Training", body: h, dock: dockOf(s.venue ? directions(s.venue.maps) : "", s.on ? calendar(E, `session:${index}:${s.on}`, !!s.venue) : "") };
 }
 
 function clubEventPanel(E, id, ticks) {
@@ -141,7 +147,7 @@ function clubEventPanel(E, id, ticks) {
   const done = e.tickKey && ticks && ticks.has(e.tickKey);
   const link = safeUrl(e.link) ? html`<a class="btn${e.tickKey ? " quiet" : ""}" href="${safeUrl(e.link)}" target="_blank" rel="noopener">${icon("link")}${e.deadline ? "Open the form" : "Open link"}</a>` : "";
   const tick = e.tickKey ? html`<button class="btn${done ? " quiet" : ""}" data-act="tick" data-arg="${e.tickKey}" aria-pressed="${!!done}">${icon(done ? "done" : "circle")}${done ? "Done · undo" : "Mark done"}</button>` : "";
-  const dock = link || tick ? html`<div class="btns">${tick}${link}</div>` : "";
+  const dock = dockOf(tick, link, done ? "" : calendar(E, "event:" + id, !!(link || tick)));
   return { title: e.title, body: h, dock };
 }
 
@@ -209,7 +215,7 @@ function swimmerPanel(S, E) {
   const latest = L.updates(E)[0];
   let h = html`<div class="who"><span class="me" aria-hidden="true">${sw.initial}</span><div><h2 class="ptitle" id="sheet-title" tabindex="-1">${sw.name}</h2><p class="psub">${[sw.squad, sw.age && "age " + sw.age].filter(Boolean).join(" · ")}</p></div></div>
     <div class="tiles">
-      ${unwell ? html`<button class="tile alert" data-go="unwell">${icon("cal")}<span class="t">Can’t make it</span><span class="sub">Who to tell</span></button>` : ""}
+      ${unwell ? html`<button class="tile alert" data-go="unwell">${icon("stop")}<span class="t">Can’t make it</span><span class="sub">Who to tell</span></button>` : ""}
       <button class="tile" data-go="contacts">${icon("people")}<span class="t">Contacts</span><span class="sub">${contacts.length} ${contacts.length === 1 ? "person" : "people"}</span></button>
       <button class="tile" data-go="pools">${icon("pin")}<span class="t">Pools</span><span class="sub">${Object.keys(E.D.venues || {}).length} with directions</span></button>
       <button class="tile" data-go="updates">${icon("clock")}<span class="t">What changed</span><span class="sub">${latest ? latest.label : "Nothing yet"}</span></button>
@@ -227,7 +233,7 @@ function swimmerPanel(S, E) {
 
 const hasUnwell = (E) => (E.D.contacts || []).some((c) => /unwell|coach/i.test(c.role || ""));
 /** "Can't make it?": the one route to who to tell, from the places a parent finds out he's ill. `ctx` names the session or meet. */
-const cantMake = (E, ctx = "") => (hasUnwell(E) ? navRow(ctx ? "unwell:" + ctx : "unwell", "Can’t make it?", "Who to tell", "cal") : "");
+const cantMake = (E, ctx = "") => (hasUnwell(E) ? navRow(ctx ? "unwell:" + ctx : "unwell", "Can’t make it?", "Who to tell", "stop") : "");
 
 /** A contact with call and email buttons. With a message ({subject, body}), also a text button, both prefilled. */
 function person(c, msg) {
@@ -377,7 +383,7 @@ export function panel(S, E, route, ticks) {
   switch (kind) {
     case "meet": return meetPanel(S, E, a, ticks);
     case "change": return changePanel(E, a);
-    case "session": return sessionPanel(E, +a);
+    case "session": return sessionPanel(E, +a, b);
     case "event": return clubEventPanel(E, a, ticks);
     case "venue": return venuePanel(E, a);
     case "day": return dayPanel(E, a);

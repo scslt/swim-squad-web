@@ -2,7 +2,7 @@
 // calendar, so it hands over a file and iOS offers to add the events. Event ids are stable, so adding a
 // meet again after its times change updates it in calendars that honour UIDs (iOS may add a copy instead).
 // Ported from the iOS app's SwimKit/Planners.swift (meetCalendarEvent and friends).
-import { clock, clocks, minutes, swimmerDates, addDays } from "./logic.js";
+import { clock, clocks, minutes, swimmerDates, swimmerSessions, sessionMark, addDays } from "./logic.js";
 
 const pad = (n) => String(n).padStart(2, "0");
 const hm = (m) => pad(Math.floor(m / 60)) + ":" + pad(m % 60);
@@ -58,6 +58,43 @@ export function clubEventEvent(E, e) {
     location: v ? [v.name, v.address].filter(Boolean).join(", ") : e.venue_text || null, notes: e.detail || "" };
 }
 
+/** One training session (from swimmerSessions) as a calendar event. */
+export function trainingEvent(E, s) {
+  const v = E.venue(s.venue), start = clock(s.start), end = clock(s.end);
+  const c = s.changeId ? E.D.training.changes.find((x) => x.id === s.changeId) : null;
+  const extra = c && sessionMark(E, s.date, s, c).mark === "extra";
+  return { uid: `training-${s.date}-${start.replace(":", "")}`, title: "🏊 " + ((c && c.title) || (extra ? "Extra training" : "Training")), date: s.date, start,
+    end: end && minutes(end) > minutes(start) ? end : hm(Math.min(minutes(start) + 60, 23 * 60 + 59)),
+    location: v ? [v.name, v.address].filter(Boolean).join(", ") : null, notes: (c && c.reason) || "" };
+}
+
+/**
+ * The calendar events for one panel, by its route: "session:0:2027-01-07", "change:<id>", "event:<id>" or "meet:<id>".
+ * Empty when there's nothing to add: it's over, cancelled, has no date yet, or he isn't going.
+ */
+export function eventsFor(E, route) {
+  const [kind, id, day] = String(route).split(":");
+  const ahead = (d) => E.days(d) >= 0;
+  if (kind === "session") return day && ahead(day) ? swimmerSessions(E, day).filter((s) => s.regularIndex === +id).map((s) => trainingEvent(E, s)) : [];
+  if (kind === "change") {
+    const c = (E.D.training.changes || []).find((x) => x.id === id);
+    return c && ahead(c.date) ? swimmerSessions(E, c.date).filter((s) => s.changeId === id && clock(s.start)).map((s) => trainingEvent(E, s)) : [];
+  }
+  if (kind === "event") {
+    const e = (E.D.events || []).find((x) => x.id === id);
+    if (!e || e.date_tbc || !e.date || !ahead(e.date) || E.absentOn("event", e.date, e.id, e.start)) return [];
+    if (e.kind !== "deadline") return [clubEventEvent(E, e)];
+    const x = E.allDeadlines().find((k) => !k.meetId && k.date === e.date && k.what === e.title);
+    return x && !x.done ? [deadlineEvent(E, x)] : [];
+  }
+  if (kind === "meet") {
+    const m = (E.D.meets || []).find((x) => x.id === id);
+    if (!m || m.status === "cancelled") return [];
+    return swimmerDates(m).filter((d) => ahead(d) && !E.absentOn("meet", d, m.id)).map((d) => meetEvent(E, m, d));
+  }
+  return [];
+}
+
 /** Everything coming up that belongs in a calendar, for the next `weeks` weeks: meets he's going to, deadlines, club events. */
 export function upcomingEvents(E, weeks = 12) {
   const until = addDays(E, E.todayIso, weeks * 7), from = E.todayIso;
@@ -74,7 +111,23 @@ export function upcomingEvents(E, weeks = 12) {
 
 // ---------- the file ----------
 
-const escText = (s) => String(s ?? "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/[,;]/g, (c) => "\\" + c);
+/** Events as text that fits in a web address, and back. What comes back is checked: an address can be typed by anyone. */
+export function packEvents(events) {
+  let bin = "";
+  for (const b of new TextEncoder().encode(JSON.stringify(events))) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+export function unpackEvents(text) {
+  let list;
+  try { list = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const time = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t), str = (s, n) => (typeof s === "string" ? s.slice(0, n) : "");
+  return list.slice(0, 200).filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && time(e.start) && time(e.end) && typeof e.title === "string")
+    .map((e) => ({ uid: str(e.uid, 120).replace(/[^\w.-]/g, ""), title: str(e.title, 200), date: e.date, start: e.start, end: e.end,
+      location: str(e.location, 300) || null, notes: str(e.notes, 4000), alarm: Number.isInteger(e.alarm) ? e.alarm : undefined }));
+}
+
+const escText = (s) => String(s ?? "").replace(/\r/g, "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/[,;]/g, (c) => "\\" + c);
 /** Lines longer than 75 bytes are folded, as the format requires. */
 function fold(line) {
   const out = [];

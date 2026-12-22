@@ -24,6 +24,7 @@
   --color-on-accent: #FFFFFF;
   --color-button: #071B2C;
   --color-on-button: #FFFFFF;
+  --color-bar: rgba(255, 255, 255, 0.95);
   --color-glass: rgba(255, 255, 255, 0.82);
   --color-scrim: rgba(4, 16, 28, 0.32);
   --color-stroke-free: #1D68C4;
@@ -116,6 +117,7 @@
     --color-on-accent: #04121F;
     --color-button: #5FE0E6;
     --color-on-button: #04121F;
+    --color-bar: rgba(15, 35, 54, 0.95);
     --color-glass: rgba(15, 35, 54, 0.82);
     --color-scrim: rgba(0, 0, 0, 0.55);
     --color-stroke-free: #62A8F2;

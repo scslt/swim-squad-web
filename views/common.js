@@ -56,7 +56,17 @@ export function hero(E, nx, st, big = false) {
   return html`<button class="card hero" data-go="meet:${nx.meet.id}">${count}<span class="what"><span class="eyebrow">${eyebrow}</span><span class="name">${name}</span>${facts}</span>${chev()}</button>`;
 }
 
-export const directionsHref = (v) => "https://maps.apple.com/?daddr=" + encodeURIComponent(v.maps_query || [v.name, v.address].filter(Boolean).join(", "));
+const POSTCODE = /\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i;
+/**
+ * Maps guesses when it's only given a name, and can pick a nearby business instead. So: the dashboard's search if it
+ * has a postcode, else the pool's address if that has one, else the search as it is.
+ */
+export function directionsTo(v) {
+  if (v.maps_query && POSTCODE.test(v.maps_query)) return v.maps_query;
+  if (v.address && POSTCODE.test(v.address)) return v.address;
+  return v.maps_query || [v.name, v.address].filter(Boolean).join(", ");
+}
+export const directionsHref = (v) => "https://maps.apple.com/?daddr=" + encodeURIComponent(directionsTo(v));
 
 /**
  * The race-day card (today or tomorrow): what's next by the clock, and the two things a parent needs then,

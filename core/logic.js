@@ -168,6 +168,20 @@ export function raceSoon(E, nowMin) {
   return { ...nx, ...base, next, now, done };
 }
 
+/**
+ * What a club change means for one of his sessions, compared with his usual week: an extra session, a different time
+ * or pool ("was 17:30"), or nothing at all (mark null: the club changed the day, but not for him). The one place this
+ * is decided, so a day in Week and the panel it opens can't disagree.
+ */
+export function sessionMark(E, d, s, c) {
+  const norm = normalSessions(E, d);
+  if (c.type === "extra" || !norm.length) return { mark: "extra", was: null };
+  if (norm.some((r) => clock(r.start) === clock(s.start) && (!r.venue || !s.venue || r.venue === s.venue))) return { mark: null, was: null };
+  const sameTime = norm.find((r) => clock(r.start) === clock(s.start));
+  return { mark: "changed", was: sameTime ? "usually " + shortPlace(E.vshort(E.venue(sameTime.venue))) : "was " + norm.map((r) => clock(r.start) || r.start).join(", ") };
+}
+const trainingTitle = (c, mark) => (c && c.title) || (mark === "extra" ? "Extra training" : "Training");
+
 export function weekLines(E, d) {
   const out = [];
   const put = (sort, line) => out.push({ sort, n: out.length, line });   // sort: minutes since midnight
@@ -175,23 +189,12 @@ export function weekLines(E, d) {
   const sessions = swimmerSessions(E, d);
   for (const s of sessions) {
     const c = s.changeId ? E.D.training.changes.find((x) => x.id === s.changeId) : null;
-    // Only flag a change that changes something for him: a different time or pool ("was 17:30"), or an extra session.
-    let mark = null, was = null;
-    if (c) {
-      const norm = normalSessions(E, d);
-      const same = norm.find((r) => clock(r.start) === clock(s.start) && (!r.venue || !s.venue || r.venue === s.venue));
-      if (c.type === "extra" || !norm.length) mark = "extra";
-      else if (!same) {
-        mark = "changed";
-        const sameTime = norm.find((r) => clock(r.start) === clock(s.start));
-        was = sameTime ? "usually " + shortPlace(E.vshort(E.venue(sameTime.venue))) : "was " + norm.map((r) => clock(r.start) || r.start).join(", ");
-      }
-    }
-    const title = (c && c.title) || (mark === "extra" ? "Extra training" : "Training");
+    const { mark, was } = c ? sessionMark(E, d, s, c) : { mark: null, was: null };
+    const title = trainingTitle(c, mark);
     put(minutes(clock(s.start)), {
       id: `tr-${d}-${s.start}-${s.venue || ""}`, category: "train", title, time: clock(s.start) || s.start, end: clock(s.end) || null,
       place: shortPlace(E.vshort(E.venue(s.venue))), mark, was,
-      route: c ? `change:${c.id}` : `session:${s.regularIndex}`,
+      route: c ? `change:${c.id}` : `session:${s.regularIndex}:${d}`,
     });
   }
   // His usual sessions that aren't happening: cancelled or replaced by the club, or he's away.
@@ -201,9 +204,9 @@ export function weekLines(E, d) {
     const place = shortPlace(E.vshort(E.venue(r.venue)));
     if (c) {
       if (c.type === "changed" && sessions.length) continue;      // the replacement is shown above
-      put(minutes(r.start), { id, category: "train", title: "Training", time: r.start, place, mark: "cancelled", route: `change:${c.id}` });
+      put(minutes(r.start), { id, category: "train", title: "Training", time: r.start, place, mark: "cancelled", reason: c.reason || null, route: `change:${c.id}` });
     } else if (E.absentOn("training", d, null, r.start)) {
-      put(minutes(r.start), { id, category: "train", title: "Training", time: r.start, place, mark: "notGoing", route: `session:${r.index}` });
+      put(minutes(r.start), { id, category: "train", title: "Training", time: r.start, place, mark: "notGoing", route: `session:${r.index}:${d}` });
     }
   }
   // Meets on a day he swims (or would have).
@@ -319,16 +322,17 @@ export function weekJumps(E) {
   const out = [];
   for (let i = 0; i <= n; i++) {
     const mon = addDays(E, first, i * 7);
-    const names = [];
-    let hasMeet = false;
+    const names = [], offs = [];
+    let hasMeet = false, trains = false;
     for (let k = 0; k < 7; k++) {
       const d = addDays(E, mon, k);
       for (const l of weekLines(E, d)) {
         const wd = dateParts(E, d).wd;
         let name;
         if (l.category === "train") {
-          if (l.mark === "cancelled") name = "No training " + wd;
-          else if (l.mark === "extra") name = "Extra training " + wd;
+          if (l.mark === "cancelled") { offs.push({ wd, reason: l.reason }); continue; }
+          if (!l.off) trains = true;
+          if (l.mark === "extra") name = "Extra training " + wd;
           else if (l.mark === "changed") name = "Training moved " + wd;
           else continue;
         } else {
@@ -338,6 +342,11 @@ export function weekJumps(E) {
         }
         if (!names.includes(name)) names.push(name);
       }
+    }
+    // One phrase for the sessions that are off, not one each: "No training: Christmas break".
+    if (offs.length) {
+      const why = offs[0].reason && offs.every((o) => o.reason === offs[0].reason) ? offs[0].reason : null;
+      names.push(offs.length > 1 && !trains ? "No training" + (why ? ": " + why : "") : "No training " + offs.map((o) => o.wd).join(", "));
     }
     out.push({ monday: mon, offset: i, title: weekTitle(E, mon), range: weekRange(E, mon), highlights: names, hasMeet, isThisWeek: i === 0 });
   }
@@ -672,11 +681,17 @@ export function changeDetail(E, id) {
   const c = (E.D.training.changes || []).find((x) => x.id === id);
   if (!c) return null;
   const dc = E.describeChange(c);
-  const tag = dc.noEffect ? { tone: "neutral", label: "No effect" } : dc.tag ? tone(dc.tag) : null;
+  const his = c.type === "changed" || c.type === "extra" ? (c.sessions || []).filter((s) => E.squadMatch(s.squads, c.date) !== false) : [];
+  const marks = his.map((s) => sessionMark(E, c.date, s, c));
+  const top = marks.find((m) => m.mark === "changed") || marks.find((m) => m.mark === "extra") || marks[0] || null;
+  // Say what it means for him, in Week's words. The engine's tag names the kind of change the club made.
+  const tag = dc.noEffect ? { tone: "neutral", label: "No effect" }
+    : top ? (top.mark === "extra" ? { tone: "info", label: "Extra" } : top.mark === "changed" ? { tone: "warn", label: "Changed, " + top.was } : { tone: "good", label: "Usual time" })
+      : c.type === "changed" ? { tone: "crit", label: "Cancelled" } : dc.tag ? tone(dc.tag) : null;
   const sessions = (c.sessions || []).filter((s) => E.squadMatch(s.squads, c.date) !== false)
     .map((s) => ({ time: [s.start, s.end].filter(Boolean).join("–"), start: clock(s.start), place: E.vshort(E.venue(s.venue)) || null, venueId: E.venue(s.venue) ? s.venue : null, venue: E.venue(s.venue) || null, note: s.note || null, maybe: E.squadMatch(s.squads, c.date) === "maybe" }));
   const was = (c.history || []).map((h) => `${E.fmt(h.date, false)}: ${h.field || "changed"} was ${h.old}`);
-  return { id, title: dc.title, tag, date: c.date, upcoming: E.days(c.end_date || c.date) >= 0, when: c.end_date ? E.fmt(c.date) + " – " + E.fmt(c.end_date) : E.fmt(c.date), why: c.reason || null, note: c.note || null,
+  return { id, title: top ? trainingTitle(c, top.mark) : dc.title, tag, date: c.date, upcoming: E.days(c.end_date || c.date) >= 0, when: c.end_date ? E.fmt(c.date) + " – " + E.fmt(c.end_date) : E.fmt(c.date), why: c.reason || null, note: c.note || null,
     sessions: c.type === "cancelled" ? [] : sessions, was };
 }
 
@@ -731,7 +746,8 @@ export function absenceMessage(who, what, reason) {
   return { subject: `${who} can’t make ${thing}`, body: `Hello,\n\n${because}\n\nThanks` };
 }
 
-export function sessionDetail(E, index) {
+/** One of his regular sessions; `day` is the date that was tapped, if any. */
+export function sessionDetail(E, index, day = "") {
   const r = (E.D.training.regular || [])[index];
   if (!r) return null;
   const v = E.venue(r.venue);
@@ -740,10 +756,16 @@ export function sessionDetail(E, index) {
     const d = addDays(E, E.todayIso, k);
     if (normalSessions(E, d).some((x) => x.index === index)) {
       const c = changeRemoving(E, { ...r, index }, d);
-      next.push({ date: d, label: E.fmt(d), off: !!c || !!E.absentOn("training", d, null, r.start), reason: c ? c.reason || "Changed" : null });
+      // Moved isn't off: when the club put on another session for him that day, say when.
+      const moved = c ? swimmerSessions(E, d).filter((s) => s.changeId === c.id) : [];
+      const same = moved.some((s) => sessionMark(E, d, s, c).mark === null);
+      const off = moved.length ? false : !!c || !!E.absentOn("training", d, null, r.start);
+      next.push({ date: d, start: moved.length ? clock(moved[0].start) : clock(r.start), label: E.fmt(d), off,
+        moved: moved.length && !same ? "Now " + moved.map((s) => clock(s.start) || s.start).join(", ") : null, reason: off && c ? c.reason || "Cancelled" : null });
     }
   }
-  return { title: "Training", day: LONG_DAYS[r.day.slice(0, 3)], time: r.start + "–" + r.end, venue: v ? { id: r.venue, name: E.vshort(v), maps: v } : null, note: r.note || null, next };
+  const on = /^\d{4}-\d{2}-\d{2}$/.test(day) && normalSessions(E, day).some((x) => x.index === index) ? day : null;
+  return { title: "Training", on, onLabel: on ? E.fmt(on) : null, notGoing: !!on && !!E.absentOn("training", on, null, r.start), day: LONG_DAYS[r.day.slice(0, 3)], time: r.start + "–" + r.end, venue: v ? { id: r.venue, name: E.vshort(v), maps: v } : null, note: r.note || null, next };
 }
 
 export function clubEvent(E, id) {

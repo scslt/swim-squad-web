@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The app icon, dark: the dark-mode water (tokens water-top → bg), a swimmer in the dark text colour and
+       waves in the dark accent. Full bleed with the glyph inside the middle 80%, so it also works as a maskable icon.
+       PNGs are made from this by tools/make-icons.mjs. -->
+  <defs>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0E4467"/>
+      <stop offset="0.55" stop-color="#09253B"/>
+      <stop offset="1" stop-color="#06111C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.52" r="0.5">
+      <stop offset="0" stop-color="#5FE0E6" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#5FE0E6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#water)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M186 236 L210 176 L272 246" stroke="#F3F8FC" stroke-width="30"/>
+    <path d="M96 262 C 140 236, 176 244, 214 262 S 290 290, 330 266 S 390 242, 418 262" stroke="#5FE0E6" stroke-width="28"/>
+    <path d="M140 346 C 178 322, 212 330, 246 344 S 318 362, 372 326" stroke="#5FE0E6" stroke-width="28" opacity="0.75"/>
+  </g>
+  <circle cx="326" cy="210" r="32" fill="#F3F8FC"/>
+</svg>
