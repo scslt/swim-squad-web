@@ -521,7 +521,7 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .day.past-toggle { width: 100%; min-height: 44px; align-items: center; padding: 0 16px 0 2px; color: var(--color-text-2); font-size: var(--font-subhead-size); text-align: left; }
 .day.past-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
 
-/* ---------- add.html: "Add to Calendar" in Safari ---------- */
+/* ---------- calendar.html: "Add to Calendar" in Safari ---------- */
 .addpage main { max-width: 560px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top)) 16px 40px; display: flex; flex-direction: column; gap: 14px; }
 .addpage ul { margin: 0; padding-left: 0; list-style: none; }
 .addpage .grow > * { display: block; }

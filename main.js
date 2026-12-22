@@ -471,8 +471,8 @@ async function saveCalendar(events, filename) {
   const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
   if (S.isIOS) {
     // iOS offers to add a calendar file's events only in Safari itself. A Home Screen app that opens one is stuck on a
-    // blank page with no way back, so it hands the events to add.html in Safari (x-safari-https: opens Safari).
-    const page = new URL("./add.html", location.href);
+    // blank page with no way back, so it hands the events to calendar.html in Safari (x-safari-https: opens Safari).
+    const page = new URL("./calendar.html", location.href);
     page.search = ""; page.hash = Cal.packEvents(events);
     const a = document.createElement("a");
     a.href = S.standalone ? page.href.replace(/^https:/, "x-safari-https:") : page.href;
